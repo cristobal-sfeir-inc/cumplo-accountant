@@ -139,6 +139,12 @@ def get_credit_profit(credit: Credit, loss: Loss | None) -> int:
     return add_up(get_entries([credit], {credit.id: loss} if loss else {})).total
 
 
+def get_payment_profits(credit: Credit, loss: Loss | None) -> dict[int, int]:
+    """Get what each payment has earned, by ID."""
+    entries = _get_payment_entries(credit, loss)
+    return {payment.id: entry.profit.total for payment, entry in zip(credit.payments, entries, strict=True)}
+
+
 def _get_payment_entries(credit: Credit, loss: Loss | None) -> list[Entry]:
     """List the profit of each payment."""
     entries: list[Entry] = []

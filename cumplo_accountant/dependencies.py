@@ -11,13 +11,14 @@ from typing import Annotated
 from fastapi import Depends, HTTPException, Request
 from google.cloud.firestore import Client
 
+from cumplo_accountant.business.alerts import AlertService
 from cumplo_accountant.business.sync import Synchronizer
 from cumplo_accountant.integrations.cumplo import CumploAccountSource, CumploClient
 from cumplo_accountant.integrations.cumplo.client import build_http
 from cumplo_accountant.integrations.firestore import FirestoreLedger, FirestoreVault
-from cumplo_accountant.integrations.pubsub import PubSubSyncQueue
+from cumplo_accountant.integrations.pubsub import PubSubAnnouncer, PubSubSyncQueue
 from cumplo_accountant.models import PortfolioState
-from cumplo_accountant.ports import AccountSource, Ledger, SyncQueue, Vault
+from cumplo_accountant.ports import AccountSource, Announcer, Ledger, SyncQueue, Vault
 from cumplo_accountant.utils.constants import (
     ACCOUNTS_DATABASE,
     CUMPLO_API_HOST,
@@ -55,6 +56,11 @@ def get_queue() -> SyncQueue:
     return PubSubSyncQueue()
 
 
+def get_announcer() -> Announcer:
+    """Get who tells the rest of the system."""
+    return PubSubAnnouncer()
+
+
 def get_id_user(request: Request) -> str:
     """Get who makes the request."""
     return str(request.state.user.id)
@@ -72,6 +78,11 @@ def get_synchronizer(source: CurrentSource, vault: CurrentVault, ledger: Current
     return Synchronizer(source, vault, ledger)
 
 
+def get_alerts(ledger: CurrentLedger, announcer: Annotated[Announcer, Depends(get_announcer)]) -> AlertService:
+    """Get who decides what to announce."""
+    return AlertService(ledger, announcer)
+
+
 def get_state(id_user: CurrentUser, ledger: CurrentLedger) -> PortfolioState:
     """Get how up to date the portfolio is, which must have been read at least once."""
     state = ledger.get_state(id_user)
@@ -83,4 +94,5 @@ def get_state(id_user: CurrentUser, ledger: CurrentLedger) -> PortfolioState:
 
 
 CurrentSynchronizer = Annotated[Synchronizer, Depends(get_synchronizer)]
+CurrentAlerts = Annotated[AlertService, Depends(get_alerts)]
 CurrentState = Annotated[PortfolioState, Depends(get_state)]

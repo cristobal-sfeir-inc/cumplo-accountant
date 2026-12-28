@@ -74,6 +74,7 @@ class Payment(BaseModel):
     exit_fee: int
     vat: int
     tax: int
+    seen_at: datetime | None = None  # NOTE: Missing if it was already there the first time that the credit was read
 
     @property
     def date(self) -> date:

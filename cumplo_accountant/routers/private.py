@@ -7,7 +7,7 @@ from cumplo_common.dependencies import is_admin
 from fastapi import APIRouter, Depends
 
 from cumplo_accountant.business.sync import Outcome
-from cumplo_accountant.dependencies import CurrentQueue, CurrentSynchronizer, CurrentUser, CurrentVault
+from cumplo_accountant.dependencies import CurrentAlerts, CurrentQueue, CurrentSynchronizer, CurrentUser, CurrentVault
 
 logger = getLogger(__name__)
 
@@ -23,7 +23,7 @@ def _request_all(vault: CurrentVault, queue: CurrentQueue) -> None:
 
 
 @router.post("", status_code=HTTPStatus.NO_CONTENT)
-def _sync(id_user: CurrentUser, synchronizer: CurrentSynchronizer, queue: CurrentQueue) -> None:
+def _sync(id_user: CurrentUser, synchronizer: CurrentSynchronizer, queue: CurrentQueue, alerts: CurrentAlerts) -> None:
     """
     Read the account of the user in the event.
 
@@ -34,3 +34,8 @@ def _sync(id_user: CurrentUser, synchronizer: CurrentSynchronizer, queue: Curren
     logger.info(f"Reading of {id_user} ended: {outcome}")
     if outcome is Outcome.PARTIAL:
         queue.add(id_user)
+    if outcome is Outcome.COMPLETE:
+        try:
+            alerts.run(id_user)
+        except Exception:
+            logger.exception(f"Couldn't announce the alerts of {id_user}. The next reading tries again")

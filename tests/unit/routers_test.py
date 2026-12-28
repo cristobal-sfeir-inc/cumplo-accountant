@@ -1,11 +1,12 @@
 import json
 from base64 import b64encode
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 from cumplo_common.database import firestore
-from cumplo_common.models import User
+from cumplo_common.models import PublicEvent, User
 from fastapi.testclient import TestClient
 
 from cumplo_accountant import dependencies
@@ -28,7 +29,14 @@ def queue() -> MagicMock:
 
 
 @pytest.fixture
-def api(system: System, user: User, queue: MagicMock, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+def announcer() -> MagicMock:
+    return MagicMock()
+
+
+@pytest.fixture
+def api(
+    system: System, user: User, queue: MagicMock, announcer: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> TestClient:
     users = MagicMock()
     users.get.return_value = user
     monkeypatch.setitem(firestore.client.__dict__, "users", users)
@@ -38,6 +46,7 @@ def api(system: System, user: User, queue: MagicMock, monkeypatch: pytest.Monkey
         dependencies.get_ledger: lambda: system.ledger,
         dependencies.get_queue: lambda: queue,
         dependencies.get_synchronizer: lambda: system.sync,
+        dependencies.get_announcer: lambda: announcer,
     }
     monkeypatch.setattr(app, "dependency_overrides", overrides)
     return TestClient(app)
@@ -163,6 +172,23 @@ def test_request_all(api: TestClient, system: System, user: User, queue: MagicMo
     user.is_admin = True
     assert api.post("/sync/all", json=event()).status_code == 204
     queue.add.assert_called_once_with(USER)
+
+
+def test_alerts_that_cannot_be_announced(api: TestClient, system: System, announcer: MagicMock) -> None:
+    """Should finish the reading, and announce them in the next one."""
+    system.cumplo.add(1)
+    system.connect()
+    api.post("/sync", json=event())
+    announcer.announce.reset_mock()  # NOTE: The real date may be one of those with a summary
+    today = datetime.now(UTC).strftime("%Y-%m-%d")
+    system.clock.now = datetime.now(UTC)
+    system.cumplo.add(1, payments=[payment(1, 20_000, 1_000, at=today)])
+    announcer.announce.side_effect = RuntimeError("Down")
+    assert api.post("/sync", json=event()).status_code == 204
+    announcer.announce.side_effect = None
+    announcer.announce.reset_mock()
+    assert api.post("/sync", json=event()).status_code == 204
+    assert announcer.announce.call_args_list[0].args[:2] == (USER, PublicEvent.PAYMENT_RECEIVED)
 
 
 def test_partial_reading_continues(api: TestClient, system: System, queue: MagicMock) -> None:
