@@ -1,8 +1,8 @@
 """
 Announces received payments and the summary of each month.
 
-The same alerts are announced on every reading for some days. Whoever sends them does it once, and uses the rest to
-try again when WhatsApp refuses a message.
+The same alerts are announced on every reading for some days. Whoever sends them does it once, and uses the rest to try
+again when WhatsApp refuses a message.
 
 """
 
@@ -45,7 +45,12 @@ class AlertService:
 
 
 def get_recent_payments(credits_: Iterable[Credit], losses: dict[int, Loss], now: datetime) -> list[ReceivedPayment]:
-    """Get the payments that appeared in the latest days. Those of the first reading never count."""
+    """
+    Get the payments that appeared in the latest days.
+
+    Those of the first reading never count.
+
+    """
     found: list[ReceivedPayment] = []
     for credit in credits_:
         profits = profit.get_payment_profits(credit, losses.get(credit.id))
