@@ -3,11 +3,15 @@ services:
     image: cumplo-accountant
     env_file: .env
     ports:
-      - 8004:8080
+      - 8000:8080
     build:
       context: .
-      dockerfile: Dockerfile.development
-      args:
-        - CUMPLO_PYPI_BASE64_KEY
+      target: development
+      secrets:
+        - cumplo_pypi_token
     volumes:
       - ./cumplo_accountant:/app/cumplo_accountant
+
+secrets:
+  cumplo_pypi_token:
+    environment: CUMPLO_PYPI_TOKEN

@@ -1,4 +1,3 @@
-"""An easy-to-use accounting service designed to keep track of the users' balance, future returns, and comprehensive
-details about their Cumplo investments."""
+"""Keeps each person's Cumplo portfolio: balance, money owed, credits and movements."""
 
-__version__ = "0.1.1"
+__version__ = "2.0.0"

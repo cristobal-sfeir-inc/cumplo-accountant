@@ -1,8 +1,20 @@
-include .env
+-include .env
 export
 
-PYTHON_VERSION := $(shell python -c "print(open('.python-version').read().strip())")
-INSTALLED_VERSION := $(shell python -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')")
+# Verifies code quality — check-only, no fixes (same command as CI)
+.PHONY: lint
+lint:
+	@poetry run ruff check --no-fix .
+	@poetry run ruff format --check .
+	@poetry run basedpyright
+	@poetry run docformatter --check $$(git ls-files '*.py')
+
+# Applies all auto-fixes (ruff + docformatter)
+.PHONY: format
+format:
+	@poetry run ruff format .
+	@poetry run ruff check --fix .
+	@poetry run docformatter --in-place $$(git ls-files '*.py')
 
 # Activates the project configuration and logs in to gcloud
 .PHONY: login
@@ -10,17 +22,10 @@ login:
 	@gcloud config configurations activate $(PROJECT_ID)
 	@gcloud auth application-default login
 
-# Runs linters
-.PHONY: lint
-lint:
-	@ruff check --fix
-	@ruff format
-	@mypy --config-file pyproject.toml .
-
 # Builds the Docker image
 .PHONY: build
 build:
-	@docker compose build cumplo-accountant --build-arg CUMPLO_PYPI_BASE64_KEY=`base64 -i cumplo-pypi-credentials.json`
+	@CUMPLO_PYPI_TOKEN=$$(gcloud auth print-access-token) docker compose build cumplo-accountant
 
 # Starts the Docker container
 .PHONY: start
@@ -38,3 +43,11 @@ update-common:
 	@rm -rf .venv
 	@poetry cache clear --no-interaction --all cumplo-pypi
 	@poetry update
+
+# Runs every test, including those against the Firestore emulator
+.PHONY: integration
+integration:
+	@docker start cumplo-firestore-emulator 2>/dev/null || docker run -d --name cumplo-firestore-emulator -p 8200:8200 \
+		gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators gcloud emulators firestore start --host-port=0.0.0.0:8200
+	@until curl -sf http://127.0.0.1:8200 >/dev/null; do sleep 1; done
+	@FIRESTORE_EMULATOR_HOST=127.0.0.1:8200 poetry run pytest
