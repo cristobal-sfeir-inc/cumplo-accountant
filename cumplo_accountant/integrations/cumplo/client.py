@@ -1,0 +1,115 @@
+"""
+HTTP client for the private endpoints of Cumplo's API.
+
+It only knows about requests and responses, and it can only log in and read.
+
+"""
+
+from http import HTTPMethod, HTTPStatus
+from http.cookiejar import CookieJar, DefaultCookiePolicy
+from typing import Any
+from uuid import uuid4
+
+import httpx
+from tenacity import Retrying, retry_if_exception_type, stop_after_attempt, wait_random_exponential
+from tenacity.wait import wait_base
+
+from cumplo_accountant.ports import (
+    LoginRejectedError,
+    SessionExpiredError,
+    SourceBlockedError,
+    SourceFormatError,
+    SourceUnavailableError,
+)
+
+SITE = "https://inversionistas.cumplo.cl"
+COOKIE = "bff_session"
+MAX_ATTEMPTS = 3
+TIMEOUT = httpx.Timeout(30, connect=5)
+DEFAULT_WAIT = wait_random_exponential(multiplier=0.5, max=5)
+
+
+def build_http(host: str, transport: httpx.BaseTransport | None = None) -> httpx.Client:
+    """
+    Build the connection to Cumplo.
+
+    It never remembers cookies, because it's shared by everybody and one person's session would reach another's request.
+
+    """
+    cookies = CookieJar(DefaultCookiePolicy(allowed_domains=[]))
+    return httpx.Client(base_url=host, timeout=TIMEOUT, cookies=cookies, follow_redirects=False, transport=transport)
+
+
+class CumploClient:
+    """Client for the private endpoints of Cumplo's API."""
+
+    def __init__(self, http: httpx.Client, wait: wait_base = DEFAULT_WAIT) -> None:
+        self._http = http
+        self._wait = wait
+
+    def login(self, email: str, password: str) -> str:
+        """Log in with a single request, and return the session."""
+        response = self._send(HTTPMethod.POST, "/auth/login", json={"identifier": email, "password": password})
+        if response.status_code == HTTPStatus.UNAUTHORIZED:
+            raise LoginRejectedError("The login was rejected")
+
+        self._check(response, "login")
+        if not (session := response.cookies.get(COOKIE)):
+            raise SourceFormatError("The login answered without a session")
+        return session
+
+    def get(self, name: str, path: str, session: str, params: dict[str, str | int] | None = None) -> Any:
+        """
+        Read something, trying again when the failure may be temporary.
+
+        The name describes the request in logs and errors, because the path contains personal data.
+
+        """
+        retrying = Retrying(
+            retry=retry_if_exception_type(SourceUnavailableError),
+            stop=stop_after_attempt(MAX_ATTEMPTS),
+            wait=self._wait,
+            reraise=True,
+        )
+        return retrying(self._get_once, name, path, session, params)
+
+    def _get_once(self, name: str, path: str, session: str, params: dict[str, str | int] | None) -> Any:
+        """Make a single reading."""
+        headers = {"Cookie": f"{COOKIE}={session}"}
+        response = self._send(HTTPMethod.GET, f"/inversionistas{path}", headers=headers, params=params)
+        if response.status_code == HTTPStatus.UNAUTHORIZED:
+            raise SessionExpiredError(f"{name} needs a new login")
+
+        self._check(response, name)
+        try:
+            return response.json()
+        except ValueError:
+            raise SourceFormatError(f"{name} answered without valid JSON") from None
+
+    def _send(
+        self, method: HTTPMethod, path: str, headers: dict[str, str] | None = None, **options: Any
+    ) -> httpx.Response:
+        """Send a request as the site does."""
+        common = {
+            "X-Request-ID": str(uuid4()),
+            "X-Request-Context": "",
+            "X-Request-Origin": "sitio inversionistas",
+            "Origin": SITE,
+            "Referer": f"{SITE}/",
+        }
+        try:
+            return self._http.request(method, path, headers=common | (headers or {}), **options)
+        except httpx.HTTPError as error:
+            # NOTE: Without the original error, because it holds the request with its secrets
+            raise SourceUnavailableError(f"The request failed: {type(error).__name__}") from None
+
+    @staticmethod
+    def _check(response: httpx.Response, name: str) -> None:
+        """Raise the error that corresponds to an unsuccessful answer."""
+        description = f"{name} answered {response.status_code}"
+        if response.status_code == HTTPStatus.FORBIDDEN:
+            raise SourceBlockedError(description)
+        if response.status_code == HTTPStatus.TOO_MANY_REQUESTS or response.is_server_error:
+            raise SourceUnavailableError(description)
+        if not response.is_success:
+            raise SourceFormatError(description)

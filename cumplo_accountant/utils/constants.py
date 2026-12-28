@@ -1,20 +1,26 @@
+"""Environment-backed constants for cumplo-accountant."""
+
 import os
+from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
 
 load_dotenv()
 
 # Basics
-LOCATION = os.getenv("LOCATION", "us-central1")
-PROJECT_ID = os.getenv("PROJECT_ID")
+PROJECT_ID = os.getenv("PROJECT_ID", "")
 LOG_FORMAT = "\n%(levelname)s: %(message)s"
 IS_TESTING = bool(os.getenv("IS_TESTING"))
+TIMEZONE = ZoneInfo("America/Santiago")
 
-# Firestore Collections
-USERS_COLLECTION = os.getenv("USERS_COLLECTION", "users")
+# Firestore
+ACCOUNTS_DATABASE = os.getenv("ACCOUNTS_DATABASE", "accounts")
 
 # Cumplo
-CUMPLO_GLOBAL_API = os.getenv("CUMPLO_GLOBAL_API", "")
-CUMPLO_LOGIN_URL = os.getenv("CUMPLO_LOGIN_URL", "")
-CUMPLO_BALANCE_URL = os.getenv("CUMPLO_BALANCE_URL", "")
-CUMPLO_COMPANY_URL = os.getenv("CUMPLO_COMPANY_URL", "")
+CUMPLO_API_HOST = os.getenv("CUMPLO_API_HOST", "https://bff-global-app-prd-env.cumplo.cl")
+
+# Encryption
+PASSWORDS_ENCRYPTION_KEY = os.getenv("PASSWORDS_ENCRYPTION_KEY", "")
+
+# Pub/Sub
+SYNC_TOPIC = os.getenv("SYNC_TOPIC", "account.sync")
