@@ -31,6 +31,7 @@ app.add_middleware(PubSubMiddleware)
 app.include_router(routers.credentials.router)
 app.include_router(routers.portfolio.router)
 app.include_router(routers.investments.router)
+app.include_router(routers.analytics.router)
 app.include_router(routers.private.router)
 
 

@@ -48,6 +48,32 @@ def test_more_than_a_page(system: System) -> None:
     assert system.cumplo.requests["detail"] == 250
 
 
+def test_totals_come_first(system: System) -> None:
+    """Should show the totals of a new account while its history is being read."""
+    system.cumplo.add(1)
+    system.connect()
+    seen = []
+    system.cumplo.failures["detail"] = lambda _: seen.append(system.ledger.states[USER])
+    system.sync.run(USER)
+    assert seen[0].snapshot
+    assert seen[0].unread_credits == 1
+
+
+def test_detail_without_its_entry_fee(system: System) -> None:
+    """Should read again what was saved before the fee was known."""
+    system.cumplo.add(1, "PAGADA", payments=[payment(1, 100_000, 5_000)])
+    system.connect()
+    system.sync.run(USER)
+    detail = system.ledger.credits[1].detail
+    assert detail
+    detail.entry_fee = None
+    system.sync.run(USER)
+    assert system.ledger.credits[1].entry_fee == 500
+    system.cumplo.requests.clear()
+    system.sync.run(USER)
+    assert system.cumplo.requests["detail"] == 0
+
+
 def test_nothing_changed(system: System) -> None:
     """Should only read open credits, and write nothing."""
     system.cumplo.add(1, "PAGADA", payments=[payment(1, 100_000, 5_000)])

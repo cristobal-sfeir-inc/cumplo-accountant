@@ -1,1 +1,1 @@
-from cumplo_accountant.routers import credentials, investments, portfolio, private
+from cumplo_accountant.routers import analytics, credentials, investments, portfolio, private

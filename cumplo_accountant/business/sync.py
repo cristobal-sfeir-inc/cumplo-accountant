@@ -137,15 +137,13 @@ class Synchronizer:
         now = self._clock()
         pending = self._save_list(id_user, listed, now)
         self._sync_movements(session, connection)
+        totals = {"snapshot": snapshot, "as_of": now, "reconciled": is_reconciled(snapshot, listed), "error": None}
+        state = self._ledger.get_state(id_user)
+        if state and not state.as_of:
+            # NOTE: The first reading takes many minutes, and the totals are already known
+            self._ledger.update_state(id_user, unread_credits=len(pending), **totals)
         unread, finished = self._sync_details(session, connection, pending, deadline)
-        self._ledger.update_state(
-            id_user,
-            snapshot=snapshot,
-            as_of=now,
-            reconciled=is_reconciled(snapshot, listed),
-            unread_credits=unread,
-            error=None,
-        )
+        self._ledger.update_state(id_user, unread_credits=unread, **totals)
         return Outcome.COMPLETE if finished else Outcome.PARTIAL
 
     def _save_list(self, id_user: str, listed: list[Credit], now: datetime) -> list[Credit]:
@@ -247,9 +245,11 @@ def needs_detail(known: Credit | None, current: Credit, now: datetime) -> bool:
     A finished one is read again for some days if part of the capital hasn't arrived.
 
     """
-    if not known or not known.detail or known.outdated or not current.status.is_final or known.status != current.status:
+    if not known or not known.detail or known.detail.entry_fee is None:
         return True
-    returned = sum(x.capital for x in known.detail.payments)
+    if known.outdated or known.status != current.status or not current.status.is_final:
+        return True
+    returned = sum(x.capital for x in known.payments)
     settling = bool(current.finished_at and now - current.finished_at < SETTLING_PERIOD)
     return settling and returned < current.amount
 

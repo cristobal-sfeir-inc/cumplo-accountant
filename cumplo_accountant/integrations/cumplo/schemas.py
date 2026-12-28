@@ -131,7 +131,9 @@ class DetailSchema(BaseModel):
     id_operation: int = Field(validation_alias=AliasPath("oportunidad", "id_operacion"))
     due_date: Day | None = Field(None, validation_alias=AliasPath("oportunidad", "fecha_pago_factura"))
     rate: str | None = Field(None, validation_alias=AliasPath("oportunidad", "tir"))
+    # NOTE: Both are the fee charged when investing. The second one is for credits before 2025
     entry_fee: Amount = Field(0, validation_alias=AliasPath("inversion_a_la_fecha", "comision_entrada"))
+    old_entry_fee: Amount = Field(0, validation_alias=AliasPath("inversion_a_la_fecha", "comision_cumplo"))
     payments: list[PaymentSchema] = Field(validation_alias=AliasPath("pagos", "detalle_pagos"))
     # NOTE: Credits before 2025 have neither of these
     installments: list[InstallmentSchema] = Field([], validation_alias=AliasPath("cronograma_retornos", "items"))
