@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 from cumplo_accountant import dependencies
 from cumplo_accountant.main import app
 from tests.conftest import USER, System
-from tests.fake_cumplo import EMAIL, PASSWORD
+from tests.fake_cumplo import EMAIL, PASSWORD, payment
 
 HEADERS = {"X-API-KEY": "key"}
 LOGIN = {"email": EMAIL, "password": PASSWORD}
@@ -49,7 +49,7 @@ def event() -> dict[str, object]:
 
 
 PATHS = ["/portfolio", "/balance", "/portfolio/owed", "/portfolio/cashflow", "/portfolio/exposure", "/investments"]
-PATHS += ["/investments/1", "/movements"]
+PATHS += ["/investments/1", "/movements", "/analytics/profit", "/analytics/profit/monthly", "/analytics/return"]
 
 
 def test_from_connection_to_portfolio(api: TestClient, system: System, queue: MagicMock) -> None:
@@ -75,6 +75,21 @@ def test_from_connection_to_portfolio(api: TestClient, system: System, queue: Ma
 def test_needs_a_key(api: TestClient, path: str) -> None:
     """Should answer nothing without a key."""
     assert api.get(path).status_code == 401
+
+
+def test_profit(api: TestClient, system: System) -> None:
+    """Should answer the same in every route, and accept dates."""
+    system.cumplo.add(1, "PAGADA", payments=[payment(1, 100_000, 5_000, at="2026-12-10")])
+    system.connect()
+    system.sync.run(USER)
+    expected = 5_000 - 500 - 95 - 500
+    assert api.get("/analytics/profit", headers=HEADERS).json()["total"] == expected
+    months = {x["month"]: x["total"] for x in api.get("/analytics/profit/monthly", headers=HEADERS).json()["months"]}
+    assert (months["2026-11"], months["2026-12"]) == (-500, expected + 500)
+    answer = api.get("/analytics/profit?from=2026-12-01&to=2026-12-31", headers=HEADERS).json()
+    assert (answer["total"], answer["entry_fees"]) == (expected + 500, 0)
+    assert api.get("/investments/1", headers=HEADERS).json()["profit"] == expected
+    assert api.get("/analytics/profit?from=yesterday", headers=HEADERS).status_code == 422
 
 
 def test_unknown_credit(api: TestClient, system: System) -> None:

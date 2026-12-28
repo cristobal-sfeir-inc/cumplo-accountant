@@ -101,7 +101,7 @@ def to_detail(detail: DetailSchema) -> CreditDetail:
     return CreditDetail(
         due_date=detail.due_date,
         annual_rate=_read_percentage(detail.rate),
-        entry_fee_reported=round(detail.entry_fee),
+        entry_fee=round(detail.entry_fee or detail.old_entry_fee),
         payments=sorted((_to_payment(x) for x in detail.payments), key=lambda x: (x.paid_at, x.id)),
         installments=sorted((_to_installment(x) for x in detail.installments), key=lambda x: x.number),
         history=_to_history(detail.history),

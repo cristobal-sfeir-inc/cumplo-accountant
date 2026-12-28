@@ -9,7 +9,7 @@ that knows their passwords. It runs in Santiago (`southamerica-west1`) because *
   keeps the portfolios and `SyncQueue` requests readings.
 - `integrations/cumplo/`: nothing outside it knows Cumplo's format. It can only log in and read.
 - `integrations/firestore/`: database `accounts`, which only this service can open.
-- `business/`: `sync.py` decides what to read and keep, `portfolio.py` calculates, `connection.py` connects accounts.
+- `business/`: `sync.py` decides what to read and keep, `portfolio.py` and `profit.py` calculate, `connection.py` connects accounts.
 - Routes never call Cumplo, except `PUT /credentials`. They answer from the last reading, with `as_of` and `stale`.
 
 ## How a reading works
@@ -21,6 +21,9 @@ that knows their passwords. It runs in Santiago (`southamerica-west1`) because *
 - **Never log in twice for the same reason.** Reads are repeated when Cumplo fails, logins never are. Only a 401 from the
   login marks a password as wrong, and then nothing tries again until the person sends another one.
 - **Nothing that was read is ever deleted** by a reading. An incomplete answer is an error, not an empty portfolio.
+- **Profit subtracts the entry fee**, which Cumplo charges when investing and never shows in the payments. It's
+  `comision_entrada`, or `comision_cumplo` before 2025. Checked against the monthly statements of 2024 to 2026.
+- The date of a payment is its UTC date. Converting it to Chile's time moves half of them to the day before.
 - Don't use Cumplo's totals for a credit. They're wrong in old ones and leave late interest out of the newer ones.
 - Finished credits still show `capital_insoluto`. Use `Credit.owed`.
 - The HTTP client must not remember cookies, because it's shared by everybody.

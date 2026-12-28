@@ -10,7 +10,7 @@ from datetime import UTC, date, datetime, timedelta
 from fastapi import APIRouter, HTTPException, Response
 from starlette.status import HTTP_202_ACCEPTED, HTTP_404_NOT_FOUND
 
-from cumplo_accountant.business import portfolio
+from cumplo_accountant.business import portfolio, profit
 from cumplo_accountant.dependencies import CurrentLedger, CurrentQueue, CurrentState, CurrentUser
 from cumplo_accountant.utils.constants import TIMEZONE
 
@@ -29,8 +29,10 @@ def _get_today() -> date:
 @router.get("/portfolio")
 def _get_portfolio(id_user: CurrentUser, state: CurrentState, ledger: CurrentLedger) -> dict:
     """Get everything important in one call."""
-    owed = portfolio.get_owed(ledger.get_credits(id_user), ledger.get_losses(id_user), _get_today())
-    return _get_money(state) | {"owed": owed.json()} | freshness.describe(state)
+    credits_, losses, today = ledger.get_credits(id_user), ledger.get_losses(id_user), _get_today()
+    owed = portfolio.get_owed(credits_, losses, today)
+    earned = profit.summarize(profit.get_monthly(credits_, losses, today))
+    return _get_money(state) | {"owed": owed.json(), "profit": earned.model_dump()} | freshness.describe(state)
 
 
 @router.get("/balance")

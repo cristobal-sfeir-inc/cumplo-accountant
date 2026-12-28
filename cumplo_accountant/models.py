@@ -6,11 +6,13 @@ Amounts are Chilean pesos.
 """
 
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from enum import StrEnum
 
 from cumplo_common.models.base_model import BaseModel
 from pydantic import Field
+
+from cumplo_accountant.utils.constants import TIMEZONE
 
 
 @dataclass(frozen=True)
@@ -74,6 +76,16 @@ class Payment(BaseModel):
     tax: int
 
     @property
+    def date(self) -> date:
+        """
+        Day of the payment.
+
+        Cumplo sends it as midnight UTC, which in Chile is still the day before.
+
+        """
+        return self.paid_at.astimezone(UTC).date()
+
+    @property
     def unexplained(self) -> int:
         """Difference between what was received and the sum of its parts."""
         interest = self.ordinary_interest + self.late_interest + self.compensatory_interest
@@ -109,7 +121,7 @@ class CreditDetail(BaseModel):
 
     due_date: date | None = None
     annual_rate: float | None = None
-    entry_fee_reported: int = 0  # NOTE: Shown by Cumplo. It isn't known if it's really charged
+    entry_fee: int | None = None  # NOTE: Charged when investing, apart from the payments. Missing if it wasn't read
     payments: list[Payment] = Field(default_factory=list)
     installments: list[Installment] = Field(default_factory=list)
     history: list[StatusChange] = Field(default_factory=list)
@@ -138,6 +150,16 @@ class Credit(BaseModel):
         """Capital that hasn't been returned."""
         return self.outstanding if self.status.is_open else 0
 
+    @property
+    def entry_fee(self) -> int:
+        """What was charged for investing."""
+        return (self.detail.entry_fee if self.detail else None) or 0
+
+    @property
+    def payments(self) -> list[Payment]:
+        """Everything received, in order."""
+        return self.detail.payments if self.detail else []
+
 
 class Loss(BaseModel):
     """Credit that somebody considers lost."""
@@ -145,6 +167,11 @@ class Loss(BaseModel):
     id_credit: int
     amount: int
     marked_at: datetime
+
+    @property
+    def date(self) -> date:
+        """Day when it was marked, in Chile."""
+        return self.marked_at.astimezone(TIMEZONE).date()
 
 
 class Movement(BaseModel):

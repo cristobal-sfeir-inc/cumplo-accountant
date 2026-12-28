@@ -5,6 +5,7 @@ from http import HTTPStatus
 
 from fastapi import APIRouter, HTTPException
 
+from cumplo_accountant.business import profit
 from cumplo_accountant.dependencies import CurrentLedger, CurrentState, CurrentUser
 from cumplo_accountant.models import Credit, CreditStatus, Loss
 
@@ -16,7 +17,12 @@ router = APIRouter(prefix="/investments")
 def _describe(credit: Credit, loss: Loss | None) -> dict:
     """Describe a credit, with the capital that is really owed."""
     data = credit.json(exclude={"outstanding", "outdated", "unreadable", "detail"})
-    return data | {"owed": round(credit.owed), "marked_as_lost": loss.json(exclude={"id_credit"}) if loss else None}
+    earned = profit.get_credit_profit(credit, loss)
+    return data | {
+        "owed": round(credit.owed),
+        "profit": earned,
+        "marked_as_lost": loss.json(exclude={"id_credit"}) if loss else None,
+    }
 
 
 def _find(ledger: CurrentLedger, id_user: str, id_credit: int) -> Credit:
