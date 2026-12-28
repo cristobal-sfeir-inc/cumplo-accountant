@@ -2,7 +2,7 @@
 
 from typing import Protocol
 
-from cumplo_common.models import BaseModel, PublicEvent
+from cumplo_common.models import BaseModel, PrivateEvent, PublicEvent
 
 
 class Announcer(Protocol):
@@ -13,6 +13,6 @@ class Announcer(Protocol):
 
     """
 
-    def announce(self, id_user: str, event: PublicEvent, content: BaseModel) -> None:
+    def announce(self, id_user: str, event: PrivateEvent | PublicEvent, content: BaseModel) -> None:
         """Announce an event of somebody's portfolio."""
         ...

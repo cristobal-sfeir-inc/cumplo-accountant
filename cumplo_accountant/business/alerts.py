@@ -1,5 +1,5 @@
 """
-Announces received payments and the summary of each month.
+Announces what somebody holds, received payments and the summary of each month.
 
 The same alerts are announced on every reading for some days. Whoever sends them does it once, and uses the rest to try
 again when WhatsApp refuses a message.
@@ -9,10 +9,10 @@ again when WhatsApp refuses a message.
 from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime, timedelta
 
-from cumplo_common.models import MonthlySummary, PublicEvent, ReceivedPayment
+from cumplo_common.models import Holding, Holdings, MonthlySummary, PrivateEvent, PublicEvent, ReceivedPayment
 
 from cumplo_accountant.business import portfolio, profit
-from cumplo_accountant.models import Credit, Loss
+from cumplo_accountant.models import Credit, CreditStatus, Loss, PortfolioState
 from cumplo_accountant.ports import Announcer, Ledger
 from cumplo_accountant.utils.constants import TIMEZONE
 
@@ -34,14 +34,43 @@ class AlertService:
     def run(self, id_user: str) -> None:
         """Announce what's recent."""
         credits_, losses, now = self._ledger.get_credits(id_user), self._ledger.get_losses(id_user), self._clock()
+        state = self._ledger.get_state(id_user)
+        if state and (holdings := get_holdings(credits_, state)):
+            self._announcer.announce(id_user, PrivateEvent.PORTFOLIO_UPDATED, holdings)
+
         for payment in get_recent_payments(credits_, losses, now):
             self._announcer.announce(id_user, PublicEvent.PAYMENT_RECEIVED, payment)
 
-        state = self._ledger.get_state(id_user)
         if not state or state.unread_credits:
             return  # NOTE: The profit would be incomplete
         if summary := get_summary(credits_, losses, now.astimezone(TIMEZONE).date()):
             self._announcer.announce(id_user, PublicEvent.PORTFOLIO_MONTHLY_SUMMARY, summary)
+
+
+def get_holdings(credits_: Iterable[Credit], state: PortfolioState) -> Holdings | None:
+    """
+    Get the available money and the open investments.
+
+    Those that are still gathering investors count, because their money is already committed.
+
+    """
+    if not state.snapshot or not state.as_of:
+        return None
+    return Holdings(
+        as_of=state.as_of,
+        reconciled=state.reconciled,
+        balance=state.snapshot.balance,
+        investments=[
+            Holding(
+                id_funding_request=x.id_operation,
+                borrower=x.borrower,
+                payer=x.payer,
+                capital=x.amount if x.status is CreditStatus.PENDING else round(x.owed),
+            )
+            for x in credits_
+            if not x.status.is_final
+        ],
+    )
 
 
 def get_recent_payments(credits_: Iterable[Credit], losses: dict[int, Loss], now: datetime) -> list[ReceivedPayment]:

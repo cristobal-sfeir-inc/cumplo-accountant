@@ -188,7 +188,7 @@ def test_alerts_that_cannot_be_announced(api: TestClient, system: System, announ
     announcer.announce.side_effect = None
     announcer.announce.reset_mock()
     assert api.post("/sync", json=event()).status_code == 204
-    assert announcer.announce.call_args_list[0].args[:2] == (USER, PublicEvent.PAYMENT_RECEIVED)
+    assert (USER, PublicEvent.PAYMENT_RECEIVED) in [x.args[:2] for x in announcer.announce.call_args_list]
 
 
 def test_partial_reading_continues(api: TestClient, system: System, queue: MagicMock) -> None:
