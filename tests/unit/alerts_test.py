@@ -1,7 +1,7 @@
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
-from cumplo_common.models import BaseModel, MonthlySummary, PublicEvent, ReceivedPayment
+from cumplo_common.models import BaseModel, Holdings, MonthlySummary, PrivateEvent, PublicEvent, ReceivedPayment
 
 from cumplo_accountant.business.alerts import AlertService, get_summary
 from cumplo_accountant.business.sync import Outcome
@@ -16,11 +16,11 @@ class Announcements:
     """Everything that was announced, as it travels."""
 
     def __init__(self, system: System) -> None:
-        self.received: list[tuple[PublicEvent, BaseModel]] = []
+        self.received: list[tuple[PrivateEvent | PublicEvent, BaseModel]] = []
         self._system = system
         self._service = AlertService(system.ledger, self, system.clock)
 
-    def announce(self, id_user: str, event: PublicEvent, content: BaseModel) -> None:
+    def announce(self, id_user: str, event: PrivateEvent | PublicEvent, content: BaseModel) -> None:
         assert id_user == USER
         self.received.append((event, event.model.model_validate(content.json())))  # pyright: ignore[reportArgumentType]
 
@@ -55,7 +55,7 @@ def test_new_payments(system: System, announcements: Announcements) -> None:
     new = [payment(x, 20_000, 1_000, at="2027-01-14") for x in (2, 3)]
     system.cumplo.add(1, payments=[old, *new])
     assert announcements.read() == [2, 3]
-    event, content = announcements.received[0]
+    event, content = announcements.received[1]
     assert event is PublicEvent.PAYMENT_RECEIVED
     assert isinstance(content, ReceivedPayment)
     assert (content.id_credit, content.date) == (1, date(2027, 1, 14))
@@ -114,8 +114,28 @@ def test_no_summary_while_something_is_unread(system: System, announcements: Ann
     system.connect()
     system.clock.now = datetime(2027, 2, 1, 12, tzinfo=UTC) - timedelta(seconds=1)
     announcements.read()
-    assert announcements.received
+    assert any(isinstance(x, MonthlySummary) for _, x in announcements.received)
     system.ledger.update_state(USER, unread_credits=1)
     announcements.received.clear()
     AlertService(system.ledger, announcements, system.clock).run(USER)
-    assert not announcements.received
+    assert not any(isinstance(x, MonthlySummary) for _, x in announcements.received)
+
+
+def test_holdings(system: System, announcements: Announcements) -> None:
+    """Should tell what is open or committed, and never what ended."""
+    system.cumplo.add(1, "PAGADA", payments=[payment(1, 100_000, 5_000)])
+    system.cumplo.add(2, outstanding=60_000)
+    system.cumplo.add(3, "MORA")
+    system.cumplo.add(4, "RECAUDACION")
+    system.cumplo.add(5, "RECHAZADA")
+    system.connect()
+    announcements.read()
+    event, holdings = announcements.received[0]
+    assert event is PrivateEvent.PORTFOLIO_UPDATED
+    assert isinstance(holdings, Holdings)
+    assert (holdings.balance, holdings.reconciled) == (250_000, True)
+    assert {x.id_funding_request: x.capital for x in holdings.investments} == {
+        1002: 60_000,
+        1003: 100_000,
+        1004: 100_000,
+    }
