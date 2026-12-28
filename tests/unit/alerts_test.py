@@ -1,0 +1,121 @@
+from datetime import UTC, date, datetime, timedelta
+
+import pytest
+from cumplo_common.models import BaseModel, MonthlySummary, PublicEvent, ReceivedPayment
+
+from cumplo_accountant.business.alerts import AlertService, get_summary
+from cumplo_accountant.business.sync import Outcome
+from tests.conftest import USER, System
+from tests.fake_cumplo import payment
+from tests.unit.profit_test import build, pay
+
+DAY = 24 * 60 * 60
+
+
+class Announcements:
+    """Everything that was announced, as it travels."""
+
+    def __init__(self, system: System) -> None:
+        self.received: list[tuple[PublicEvent, BaseModel]] = []
+        self._system = system
+        self._service = AlertService(system.ledger, self, system.clock)
+
+    def announce(self, id_user: str, event: PublicEvent, content: BaseModel) -> None:
+        assert id_user == USER
+        self.received.append((event, event.model.model_validate(content.json())))  # pyright: ignore[reportArgumentType]
+
+    def read(self) -> list[int]:
+        """Read the account, and get the IDs of the announced payments."""
+        self.received.clear()
+        assert self._system.sync.run(USER) is Outcome.COMPLETE
+        self._service.run(USER)
+        return [x.id for _, x in self.received if isinstance(x, ReceivedPayment)]
+
+
+@pytest.fixture
+def announcements(system: System) -> Announcements:
+    system.clock.now = datetime(2027, 1, 14, 12, tzinfo=UTC)
+    return Announcements(system)
+
+
+def test_first_reading(system: System, announcements: Announcements) -> None:
+    """Should never announce what was there before connecting the account, even if it's from today."""
+    system.cumplo.add(1, "PAGADA", payments=[payment(1, 100_000, 5_000, at="2027-01-14")])
+    system.connect()
+    assert announcements.read() == announcements.read() == []
+
+
+def test_new_payments(system: System, announcements: Announcements) -> None:
+    """Should announce each new payment for three days, although the credit continues."""
+    old = payment(1, 20_000, 1_000, at="2027-01-13")
+    system.cumplo.add(1, payments=[old])
+    system.connect()
+    assert announcements.read() == []
+
+    new = [payment(x, 20_000, 1_000, at="2027-01-14") for x in (2, 3)]
+    system.cumplo.add(1, payments=[old, *new])
+    assert announcements.read() == [2, 3]
+    event, content = announcements.received[0]
+    assert event is PublicEvent.PAYMENT_RECEIVED
+    assert isinstance(content, ReceivedPayment)
+    assert (content.id_credit, content.date) == (1, date(2027, 1, 14))
+    assert content.profit == content.received - 20_000
+
+    system.clock.advance(2 * DAY)
+    assert announcements.read() == [2, 3]
+    system.clock.advance(2 * DAY)
+    assert announcements.read() == []
+
+
+def test_old_payments_after_a_long_failure(system: System, announcements: Announcements) -> None:
+    """Should not announce what was received long ago."""
+    system.cumplo.add(1)
+    system.connect()
+    announcements.read()
+    system.clock.advance(30 * DAY)
+    system.cumplo.add(1, payments=[payment(1, 20_000, 1_000, at="2027-01-20"), payment(2, 9, 1, at="2027-02-12")])
+    assert announcements.read() == [2]
+
+
+@pytest.mark.parametrize(
+    ("now", "expected"),
+    [
+        (datetime(2027, 2, 1, 2, 59, tzinfo=UTC), None),  # NOTE: In Chile it's still January
+        (datetime(2027, 2, 1, 3, 0, tzinfo=UTC), 202701),
+        (datetime(2027, 2, 3, 23, 0, tzinfo=UTC), 202701),
+        (datetime(2027, 2, 4, 12, 0, tzinfo=UTC), None),
+    ],
+)
+def test_day_of_the_summary(system: System, announcements: Announcements, now: datetime, expected: int | None) -> None:
+    """Should announce the previous month on the first three days, in Chile's time."""
+    system.cumplo.add(1, "PAGADA", payments=[payment(1, 100_000, 5_000, at="2026-12-10")])
+    system.connect()
+    announcements.read()
+    system.clock.advance((now - system.clock.now).total_seconds())
+    announcements.read()
+    assert [x.id for _, x in announcements.received if isinstance(x, MonthlySummary)] == (
+        [expected] if expected else []
+    )
+
+
+def test_summary() -> None:
+    """Should show the previous month, although it had nothing."""
+    credits_ = [build(pay(date(2026, 11, 5), 100_000, 900), at=date(2026, 10, 9))]
+    summary = get_summary(credits_, {}, date(2027, 1, 1))
+    assert summary
+    assert (summary.id, summary.profit, summary.average, summary.to_receive, summary.late) == (202612, 0, 300, 0, 0)
+    assert get_summary([], {}, date(2027, 1, 1)) is None
+    assert get_summary([build(at=date(2027, 1, 1), status="ACTIVE")], {}, date(2027, 1, 1)) is None
+
+
+def test_no_summary_while_something_is_unread(system: System, announcements: Announcements) -> None:
+    """Should wait, because the profit would be incomplete."""
+    system.cumplo.add(1, "PAGADA", payments=[payment(1, 100_000, 5_000, at="2026-12-10")])
+    system.connect()
+    system.clock.now = datetime(2027, 2, 1, 12, tzinfo=UTC) - timedelta(seconds=1)
+    announcements.read()
+    assert announcements.received
+    system.ledger.update_state(USER, unread_credits=1)
+    announcements.received.clear()
+    AlertService(system.ledger, announcements, system.clock).run(USER)
+    assert not announcements.received

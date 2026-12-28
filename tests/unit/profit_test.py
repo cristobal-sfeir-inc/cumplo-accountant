@@ -14,8 +14,10 @@ def pay(  # noqa: PLR0913, PLR0917
 ) -> Payment:
     at = at if isinstance(at, datetime) else datetime(at.year, at.month, at.day, tzinfo=UTC)
     received = capital + interest + late - fee - tax
-    parts = {"ordinary_interest": interest, "late_interest": late, "compensatory_interest": 0, "exit_fee": fee}
-    return Payment(id=random.getrandbits(32), paid_at=at, received=received, capital=capital, vat=0, tax=tax, **parts)
+    return Payment(
+        id=random.getrandbits(32), paid_at=at, received=received, capital=capital, ordinary_interest=interest,
+        late_interest=late, compensatory_interest=0, exit_fee=fee, vat=0, tax=tax,
+    )  # fmt: skip
 
 
 def build(

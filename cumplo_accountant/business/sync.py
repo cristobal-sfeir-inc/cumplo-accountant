@@ -189,6 +189,7 @@ class Synchronizer:
                 continue
             in_a_row = 0
             check_payments(id_user, detail)
+            mark_new_payments(credit, detail, self._clock())
             self._save_if_changed(id_user, credit, detail=detail, outdated=False, unreadable=False)
         return unreadable, True
 
@@ -222,6 +223,13 @@ def check_payments(id_user: str, detail: CreditDetail) -> None:
     for payment in detail.payments:
         if abs(payment.unexplained) > ROUNDING_TOLERANCE:
             logger.warning(f"Payment {payment.id} of {id_user} doesn't match the sum of its parts")
+
+
+def mark_new_payments(known: Credit, detail: CreditDetail, now: datetime) -> None:
+    """Note when each payment appeared, unless it's the first time that the credit is read."""
+    seen = {x.id: x.seen_at for x in known.payments}
+    for payment in detail.payments:
+        payment.seen_at = seen.get(payment.id, now if known.detail else None)
 
 
 def merge(known: Credit | None, listed: Credit, now: datetime) -> Credit:

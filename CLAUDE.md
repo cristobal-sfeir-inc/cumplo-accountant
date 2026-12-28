@@ -23,6 +23,8 @@ that knows their passwords. It runs in Santiago (`southamerica-west1`) because *
 - **Nothing that was read is ever deleted** by a reading. An incomplete answer is an error, not an empty portfolio.
 - **Profit subtracts the entry fee**, which Cumplo charges when investing and never shows in the payments. It's
   `comision_entrada`, or `comision_cumplo` before 2025. Checked against the monthly statements of 2024 to 2026.
+- **Only payments that appear after the first reading of a credit are announced** (`seen_at`). Each is announced on
+  every reading for 3 days, and herald sends it once.
 - The date of a payment is its UTC date. Converting it to Chile's time moves half of them to the day before.
 - Don't use Cumplo's totals for a credit. They're wrong in old ones and leave late interest out of the newer ones.
 - Finished credits still show `capital_insoluto`. Use `Credit.owed`.
