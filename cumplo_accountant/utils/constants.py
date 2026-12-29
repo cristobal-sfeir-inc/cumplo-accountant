@@ -19,6 +19,10 @@ ACCOUNTS_DATABASE = os.getenv("ACCOUNTS_DATABASE", "accounts")
 # Cumplo
 CUMPLO_API_HOST = os.getenv("CUMPLO_API_HOST", "https://bff-global-app-prd-env.cumplo.cl")
 
+# How the service identifies itself to Cumplo. The key is only known by them and by us
+CUMPLO_CLIENT_NAME = "cumplo-alerts"
+CUMPLO_CLIENT_KEY = os.getenv("CUMPLO_CLIENT_KEY", "")
+
 # Encryption
 PASSWORDS_ENCRYPTION_KEY = os.getenv("PASSWORDS_ENCRYPTION_KEY", "")
 

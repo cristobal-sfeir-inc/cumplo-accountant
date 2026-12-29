@@ -21,12 +21,17 @@ from cumplo_accountant.ports import (
     SourceFormatError,
     SourceUnavailableError,
 )
+from cumplo_accountant.utils.constants import CUMPLO_CLIENT_KEY, CUMPLO_CLIENT_NAME
 
-SITE = "https://inversionistas.cumplo.cl"
 COOKIE = "bff_session"
 MAX_ATTEMPTS = 3
 TIMEOUT = httpx.Timeout(30, connect=5)
 DEFAULT_WAIT = wait_random_exponential(multiplier=0.5, max=5)
+
+
+def identify(name: str, key: str) -> dict[str, str]:
+    """Build the headers that tell Cumplo who is asking."""
+    return {"User-Agent": name} | ({"X-Client-Key": key} if key else {})
 
 
 def build_http(host: str, transport: httpx.BaseTransport | None = None) -> httpx.Client:
@@ -89,14 +94,8 @@ class CumploClient:
     def _send(
         self, method: HTTPMethod, path: str, headers: dict[str, str] | None = None, **options: Any
     ) -> httpx.Response:
-        """Send a request as the site does."""
-        common = {
-            "X-Request-ID": str(uuid4()),
-            "X-Request-Context": "",
-            "X-Request-Origin": "sitio inversionistas",
-            "Origin": SITE,
-            "Referer": f"{SITE}/",
-        }
+        """Send a request that says who is asking."""
+        common = identify(CUMPLO_CLIENT_NAME, CUMPLO_CLIENT_KEY) | {"X-Request-ID": str(uuid4())}
         try:
             return self._http.request(method, path, headers=common | (headers or {}), **options)
         except httpx.HTTPError as error:
