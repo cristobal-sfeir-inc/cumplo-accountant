@@ -129,6 +129,13 @@ class CreditDetail(BaseModel):
     history: list[StatusChange] = Field(default_factory=list)
 
 
+class Estimate(BaseModel):
+    """What an investment is expected to earn, while its schedule isn't known."""
+
+    profit: int
+    due_date: date
+
+
 class Credit(BaseModel):
     """Investment in a credit."""
 
@@ -143,8 +150,9 @@ class Credit(BaseModel):
     status: CreditStatus
     days_late: int = 0
     finished_at: datetime | None = None  # NOTE: Missing if it had already finished when it was first seen
-    appeared_at: datetime | None = None  # NOTE: When its schedule was known. Missing if it was there from the beginning
+    appeared_at: datetime | None = None  # NOTE: When its profit was known. Missing if it was there from the beginning
     detail: CreditDetail | None = None
+    estimate: Estimate | None = None
     outdated: bool = False  # NOTE: It changed, and its detail hasn't been read since
     unreadable: bool = False  # NOTE: The last attempt to read its detail failed
 
@@ -152,6 +160,11 @@ class Credit(BaseModel):
     def owed(self) -> float:
         """Capital that hasn't been returned."""
         return self.outstanding if self.status.is_open else 0
+
+    @property
+    def committed(self) -> float:
+        """Money that left the balance and hasn't been returned, even if the credit hasn't started."""
+        return self.outstanding if self.status is CreditStatus.PENDING else self.owed
 
     @property
     def entry_fee(self) -> int:
@@ -162,6 +175,11 @@ class Credit(BaseModel):
     def installments(self) -> list[Installment]:
         """Get the payment schedule, which may not be known at first."""
         return self.detail.installments if self.detail else []
+
+    @property
+    def is_profit_known(self) -> bool:
+        """Whether it's known how much it will earn, even if it's an estimate."""
+        return bool(self.installments or self.estimate)
 
     @property
     def payments(self) -> list[Payment]:

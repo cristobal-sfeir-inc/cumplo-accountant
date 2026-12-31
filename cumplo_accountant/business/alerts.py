@@ -20,7 +20,7 @@ from cumplo_common.models import (
 )
 
 from cumplo_accountant.business import portfolio, profit
-from cumplo_accountant.models import Credit, CreditStatus, Loss, PortfolioState
+from cumplo_accountant.models import Credit, CreditStatus, Estimate, Loss, PortfolioState
 from cumplo_accountant.ports import Announcer, Ledger
 from cumplo_accountant.utils.constants import TIMEZONE
 
@@ -86,7 +86,7 @@ def get_holdings(credits_: Iterable[Credit], state: PortfolioState) -> Holdings 
 
 def get_new_investments(credits_: Iterable[Credit], now: datetime) -> list[CreatedInvestment]:
     """
-    Get the investments that appeared in the latest days, once their schedule is known.
+    Get the investments that appeared in the latest days, once it is known what they will earn.
 
     Those of the first reading never count.
 
@@ -96,19 +96,32 @@ def get_new_investments(credits_: Iterable[Credit], now: datetime) -> list[Creat
         for x in credits_
         if x.appeared_at
         and now - x.appeared_at <= ANNOUNCED_FOR
-        and x.installments
+        and x.is_profit_known
         and x.status is not CreditStatus.REJECTED
     ]
-    return [
-        CreatedInvestment(
-            id=x.id,
-            borrower=x.borrower,
-            amount=x.amount,
-            profit=sum(y.net_amount for y in x.installments) - x.amount - x.entry_fee,
-            days=max(0, (max(y.due_date for y in x.installments) - x.invested_at).days),
+    created: list[CreatedInvestment] = []
+    for credit in sorted(recent, key=lambda x: x.id):
+        expected = get_expected(credit)
+        created.append(
+            CreatedInvestment(
+                id=credit.id,
+                borrower=credit.borrower,
+                amount=credit.amount,
+                profit=expected.profit,
+                days=max(0, (expected.due_date - credit.invested_at).days),
+            )
         )
-        for x in sorted(recent, key=lambda x: x.id)
-    ]
+    return created
+
+
+def get_expected(credit: Credit) -> Estimate:
+    """Get what a credit will earn, from its schedule when there is one."""
+    if not credit.installments and credit.estimate:
+        return credit.estimate
+    received = sum(x.net_amount for x in credit.installments)
+    return Estimate(
+        profit=received - credit.amount - credit.entry_fee, due_date=max(x.due_date for x in credit.installments)
+    )
 
 
 def get_recent_payments(credits_: Iterable[Credit], losses: dict[int, Loss], now: datetime) -> list[ReceivedPayment]:

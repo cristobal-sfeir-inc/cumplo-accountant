@@ -1,5 +1,6 @@
 from datetime import UTC, date, datetime, timedelta
 
+import httpx
 import pytest
 from cumplo_common.models import (
     BaseModel,
@@ -112,6 +113,42 @@ def test_investment_without_schedule(system: System, announcements: Announcement
     system.clock.advance(2 * DAY)
     announcements.read()
     assert announcements.investments == []
+
+
+def test_investment_that_is_gathering_investors(system: System, announcements: Announcements) -> None:
+    """Should announce what Cumplo simulates at once, and nothing else when the credit starts."""
+    system.connect()
+    announcements.read()
+    system.cumplo.offer(1001, fecha_vencimiento="2027-02-13T00:00:00.000Z")
+    system.cumplo.add(1, "RECAUDACION", fecha="2027-01-14")
+    system.cumplo.details[1]["cronograma_retornos"]["items"] = []
+    announcements.read()
+    [announced] = announcements.investments
+    assert (announced.id, announced.amount, announced.profit, announced.days) == (1, 100_000, 5_000, 30)
+    announcements.read()
+    assert system.cumplo.requests["simulation"] == 1
+
+    system.clock.advance(4 * DAY)
+    del system.cumplo.opportunities[1001]
+    system.cumplo.add(1)
+    announcements.read()
+    assert announcements.investments == []
+
+
+def test_simulator_that_fails(system: System, announcements: Announcements) -> None:
+    """Should finish the reading, and try again in the next one."""
+    system.connect()
+    announcements.read()
+    system.cumplo.offer(1001)
+    system.cumplo.add(1, "RECAUDACION")
+    system.cumplo.details[1]["cronograma_retornos"]["items"] = []
+    system.cumplo.failures["simulation"] = lambda _: httpx.Response(500)
+    assert system.sync.run(USER) is Outcome.COMPLETE
+    announcements.read()
+    assert announcements.investments == []
+    del system.cumplo.failures["simulation"]
+    announcements.read()
+    assert [x.id for x in announcements.investments] == [1]
 
 
 def test_rejected_investment(system: System, announcements: Announcements) -> None:

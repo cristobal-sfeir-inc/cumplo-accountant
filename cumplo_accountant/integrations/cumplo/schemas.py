@@ -66,6 +66,32 @@ class OpportunitySchema(BaseModel):
     installments: int = Field(validation_alias=AliasPath("data", "attributes", "cuotas"))
 
 
+class ConditionsSchema(BaseModel):
+    """What Cumplo needs to simulate an investment in an opportunity."""
+
+    product: str = Field(validation_alias=AliasPath("data", "attributes", "codigo_producto"))
+    term: int = Field(validation_alias=AliasPath("data", "attributes", "plazo", "value"))
+    annual_rate: float = Field(validation_alias=AliasPath("data", "attributes", "tasa_anual"))
+    due_date: str = Field(validation_alias=AliasPath("data", "attributes", "fecha_vencimiento"), min_length=10)
+    installments: int = Field(validation_alias=AliasPath("data", "attributes", "cuotas"))
+
+
+class SimulationSchema(BaseModel):
+    """Result of a simulation, with every fee already subtracted."""
+
+    profit: float = Field(validation_alias=AliasPath("data", "attributes", "ganancia_liquida"))
+
+
+class InvestmentSchema(BaseModel):
+    """Investment that Cumplo just made."""
+
+    id: int = Field(validation_alias=AliasPath("data", "id"))
+    amount: int = Field(validation_alias=AliasPath("data", "attributes", "monto"))
+    status: str = Field(validation_alias=AliasPath("data", "attributes", "status"))
+    rejection: Any = Field(validation_alias=AliasPath("data", "attributes", "motivo_rechazo"))
+    id_operation: int = Field(validation_alias=AliasPath("data", "attributes", "operacion", "data", "id"))
+
+
 class CreditSchema(BaseModel):
     """Credit in the list."""
 

@@ -66,7 +66,6 @@ class Desk:
 
 @pytest.fixture
 def desk(system: System, monkeypatch: pytest.MonkeyPatch) -> Desk:
-    monkeypatch.setattr(answers, "ACCEPTED", [lambda x: x.status_code == 200 and b'"id"' in x.content])
     monkeypatch.setattr(answers, "REJECTED", [lambda x: x.status_code == 422])
     return Desk(system)
 
@@ -87,7 +86,7 @@ def test_from_start_to_finish(desk: Desk) -> None:
     desk.read()
     assert desk.execute() is InvestmentStatus.ACCEPTED
     [order] = desk.cumplo.orders
-    assert (order["operacion"], order["monto"]) == (ID, A)
+    assert (order["operacion"], order["monto"]) == (str(ID), A)
     desk.queue.add.assert_called_once_with(USER)
     desk.read()
     assert desk.results[-1].status is InvestmentStatus.CONFIRMED
@@ -119,10 +118,39 @@ def test_switched_off(desk: Desk) -> None:
     assert not desk.cumplo.requests
 
 
-def test_nothing_is_known_until_a_real_investment(system: System) -> None:
-    """Should treat every answer as unclear, without the ones that the other tests invent."""
-    desk = Desk(system)
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"monto": A + 1},
+        {"status": "RECHAZADA"},
+        {"motivo_rechazo": "Something"},
+        {"operacion": {"data": {"id": ID + 1}}},
+        {"operacion": None},
+    ],
+)
+def test_answer_about_something_else(desk: Desk, changes: dict[str, Any]) -> None:
+    """Should not trust an answer that isn't exactly about what was ordered."""
+    made = {"monto": A, "status": "RECAUDACION", "motivo_rechazo": None, "operacion": {"data": {"id": ID}}}
+    body = {"data": {"id": 5, "attributes": made | changes}}
+    desk.cumplo.after_investing = lambda _: httpx.Response(200, json=body)
     assert desk.execute() is InvestmentStatus.UNKNOWN
+
+
+def test_refusals_are_unclear_until_a_real_one(system: System) -> None:
+    """Should stop everything, without the refusal that the other tests invent."""
+    system.cumplo.failures["invest"] = answer(422)
+    assert Desk(system).execute() is InvestmentStatus.UNKNOWN
+
+
+def test_next_order_while_the_first_gathers_investors(desk: Desk) -> None:
+    """Should keep the totals right, or automatic investing would stop after each order."""
+    assert desk.execute() is InvestmentStatus.ACCEPTED
+    desk.read()
+    state = desk.system.ledger.get_state(USER)
+    assert state is not None
+    assert state.reconciled
+    desk.cumplo.offer(2)
+    assert desk.execute(id_=2) is InvestmentStatus.ACCEPTED
 
 
 def test_repeated_event(desk: Desk) -> None:
@@ -185,7 +213,7 @@ def test_rejected(desk: Desk) -> None:
     assert desk.execute() is InvestmentStatus.REJECTED
     desk.cumplo.offer(2)
     assert desk.execute(id_=2) is InvestmentStatus.ACCEPTED
-    assert [x["operacion"] for x in desk.cumplo.orders] == [ID, 2]
+    assert [x["operacion"] for x in desk.cumplo.orders] == [str(ID), "2"]
 
 
 @pytest.mark.parametrize(

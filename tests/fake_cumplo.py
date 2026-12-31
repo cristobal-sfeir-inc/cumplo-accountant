@@ -68,6 +68,7 @@ class FakeCumplo:
         self.orders: list[dict[str, Any]] = []  # NOTE: Every one that arrived, whatever was answered
         self.after_investing: Failure | None = None  # NOTE: It fails once the money was invested
         self.hides_new_credits = False
+        self.ordered_status = "RECAUDACION"
         self.transport = httpx.MockTransport(self._answer)
 
     def add(  # noqa: PLR0913, PLR0917
@@ -123,6 +124,9 @@ class FakeCumplo:
             "tir": 20.5,
             "fecha_vencimiento": "2027-06-01T00:00:00.000Z",
             "cuotas": 0,
+            "codigo_producto": "ANTICIPO_FACTURA",
+            "plazo": {"type": "day", "value": 150},
+            "tasa_anual": 22.0,
             **changes,
         }
 
@@ -133,7 +137,9 @@ class FakeCumplo:
     @property
     def invested(self) -> float:
         """What is invested according to Cumplo."""
-        return sum(x["capital_insoluto"] for x in self.credits.values() if x["estado"] in {"ACTIVADA", "MORA"})
+        return sum(
+            x["capital_insoluto"] for x in self.credits.values() if x["estado"] in {"ACTIVADA", "MORA", "RECAUDACION"}
+        )
 
     def _answer(self, request: httpx.Request) -> httpx.Response:
         name, body = self._route(request)
@@ -151,9 +157,15 @@ class FakeCumplo:
 
         def accept() -> dict[str, Any]:
             id_ = FIRST_ORDERED + len(self.orders)
-            self.add(id_, amount=order["monto"], operation=order["operacion"], fecha="2027-01-04")
+            # NOTE: As it was on 2026-12-31. The credit starts once every investor is gathered
+            operation = int(order["operacion"])
+            self.add(id_, self.ordered_status, amount=order["monto"], operation=operation, fecha="2027-01-04")
+            if self.ordered_status == "RECAUDACION":
+                self.details[id_]["cronograma_retornos"]["items"] = []
             self.balance -= order["monto"]
-            return {"id": id_}
+            attributes = {"monto": order["monto"], "status": "RECAUDACION", "motivo_rechazo": None}
+            attributes["operacion"] = {"data": {"id": operation}}
+            return {"data": {"id": 210_000 + id_, "attributes": attributes}}
 
         return accept
 
@@ -168,7 +180,8 @@ class FakeCumplo:
         if request.headers.get("cookie", "").removeprefix("bff_session=") not in self.sessions:
             return httpx.Response(401)
         answer = body()
-        if request.method == "POST" and self.after_investing and (late := self.after_investing(request)) is not None:
+        fails_late = self.after_investing if request.url.path.endswith("/investments/CL") else None
+        if fails_late and (late := fails_late(request)) is not None:
             return late
         return httpx.Response(200, json=answer) if answer is not None else httpx.Response(400)
 
@@ -189,6 +202,10 @@ class FakeCumplo:
         if path == "/investments/CL":
             assert request.method == "POST"
             return "invest", self._invest(request)
+        if path.startswith("/simulator/"):
+            assert request.method == "POST"
+            simulated = json.loads(request.content)["data"]
+            return "simulation", lambda: self._simulate(simulated)
         if path.startswith("/investments/opportunity/"):
             offered = self.opportunities.get(int(parts[2]))
             return "opportunity", lambda: offered and {"data": {"attributes": offered}}
@@ -197,6 +214,11 @@ class FakeCumplo:
         assert parts[0] == "investments"
         assert self.credits[int(parts[2])]["estado"] == parts[4], "Cumplo answers 400 with the wrong status"
         return "detail", lambda: self.details[int(parts[2])]
+
+    def _simulate(self, simulated: dict[str, Any]) -> dict[str, Any] | None:
+        if simulated["id_operacion"] not in self.opportunities:
+            return None
+        return {"data": {"attributes": {"ganancia_liquida": simulated["monto_simulacion"] * 0.05 + 0.4}}}
 
     def _get_session(self) -> dict[str, Any]:
         return {
