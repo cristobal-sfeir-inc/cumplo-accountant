@@ -4,6 +4,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock
 
+import httpx
 import pytest
 from cumplo_common.database import firestore
 from cumplo_common.models import PublicEvent, User
@@ -218,7 +219,7 @@ def test_partial_reading_continues(api: TestClient, system: System, queue: Magic
 def test_cannot_move_money() -> None:
     """Should not contain any way to move money, except for investing in a single place."""
     code = "\n".join(x.read_text() for x in Path("cumplo_accountant").rglob("*.py")).lower()
-    assert code.count("httpmethod.post") == 2  # The login, and the investment
+    assert code.count("httpmethod.post") == 3  # The login, the simulation and the investment
     assert code.count("_client.invest(") == code.count("_source.invest(") == 1
     assert not [x for x in ("withdraw", "/reserve", "transfers", "bank-accounts", "bank_account") if x in code]
 
@@ -249,6 +250,7 @@ def test_order(
     """Should go from the permission to an unclear order that a person closes."""
     monkeypatch.setattr(dependencies, "INVESTING_ENABLED", True)
     system.cumplo.offer(7)
+    system.cumplo.after_investing = lambda _: httpx.Response(200)
     system.connect()
     assert api.get("/portfolio/orders", headers=HEADERS).json() == {
         "permission": {"enabled": False, "maximum_per_order": None, "orders_left": None},

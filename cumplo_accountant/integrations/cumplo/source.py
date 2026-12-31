@@ -1,21 +1,24 @@
 """Source of accounts backed by Cumplo's API."""
 
+from datetime import date
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
-from cumplo_accountant.models import Credit, CreditDetail, Opportunity, Participant, Snapshot
+from cumplo_accountant.models import Credit, CreditDetail, Estimate, Opportunity, Participant, Snapshot
 from cumplo_accountant.ports import MovementPage, SourceFormatError
 
 from . import answers, mapper
 from .client import CumploClient
 from .schemas import (
     BalanceList,
+    ConditionsSchema,
     CreditPage,
     DetailSchema,
     MovementList,
     OpportunitySchema,
     ParticipantList,
+    SimulationSchema,
     SummarySchema,
 )
 
@@ -92,6 +95,22 @@ class CumploAccountSource:
         answer = self._parse(OpportunitySchema, self._client.get("opportunity", path, session))
         return mapper.to_opportunity(id_operation, answer)
 
+    def get_estimate(self, session: str, credit: Credit) -> Estimate:
+        """Get what an investment is expected to earn, with the same simulation that Cumplo shows before investing."""
+        path = f"/investments/opportunity/{credit.id_operation}/{COUNTRY}/history"
+        conditions = self._parse(ConditionsSchema, self._client.get("opportunity", path, session))
+        payload = {
+            "id_operacion": credit.id_operation,
+            "monto_simulacion": credit.amount,
+            "plazo": conditions.term,
+            "tasa_anual": conditions.annual_rate,
+            "cuotas": conditions.installments,
+            "fecha_vencimiento": conditions.due_date,
+        }
+        path = f"/simulator/{conditions.product}/{COUNTRY}/{CURRENCY}"
+        answer = self._parse(SimulationSchema, self._client.simulate(path, session, payload))
+        return Estimate(profit=round(answer.profit), due_date=date.fromisoformat(conditions.due_date[:10]))
+
     def invest(self, session: str, participant: Participant, id_operation: int, amount: int) -> None:
         """
         Invest, with a single request that is never repeated.
@@ -99,7 +118,7 @@ class CumploAccountSource:
         If it raises anything other than `OrderRejectedError`, it isn't known whether the money was invested.
 
         """
-        payload = {"operacion": id_operation, "monto": amount, "inversionista": participant.rut}
+        payload = {"operacion": str(id_operation), "monto": amount, "inversionista": participant.rut}
         answers.check(self._client.invest(session, payload))
 
     @staticmethod

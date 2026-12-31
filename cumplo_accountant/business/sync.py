@@ -7,7 +7,7 @@ from logging import getLogger
 from time import sleep
 from typing import Any
 
-from cumplo_accountant.models import Connection, Credit, CreditDetail, Movement, Snapshot
+from cumplo_accountant.models import Connection, Credit, CreditDetail, Estimate, Movement, Snapshot
 from cumplo_accountant.ports import (
     AccountSource,
     Ledger,
@@ -15,6 +15,7 @@ from cumplo_accountant.ports import (
     SessionExpiredError,
     SourceError,
     SourceFormatError,
+    SourceUnavailableError,
     Vault,
 )
 
@@ -206,12 +207,22 @@ class Synchronizer:
             check_payments(id_user, detail)
             now = self._clock()
             mark_new_payments(credit, detail, now)
-            # NOTE: A new credit is announced with its schedule, so it counts since that's known
-            appeared_at = now if credit.appeared_at and not credit.installments else credit.appeared_at
-            self._save_if_changed(
-                id_user, credit, detail=detail, appeared_at=appeared_at, outdated=False, unreadable=False
-            )
+            estimate = credit.estimate
+            if credit.appeared_at and not detail.installments and not estimate and not credit.status.is_final:
+                estimate = self._estimate(session, id_user, credit)
+            # NOTE: A new credit is announced with its profit, so it counts since that's known
+            appeared_at = now if credit.appeared_at and not credit.is_profit_known else credit.appeared_at
+            changes = {"detail": detail, "estimate": estimate, "appeared_at": appeared_at}
+            self._save_if_changed(id_user, credit, **changes, outdated=False, unreadable=False)
         return unreadable, True
+
+    def _estimate(self, session: Session, id_user: str, credit: Credit) -> Estimate | None:
+        """Get what a new credit is expected to earn, which isn't possible once the opportunity is closed."""
+        try:
+            return session.read(lambda x: self._source.get_estimate(x, credit))
+        except (SourceFormatError, SourceUnavailableError) as error:
+            logger.info(f"The profit of credit {credit.id} of {id_user} isn't known yet: {error}")
+            return None
 
     def _save_if_changed(self, id_user: str, credit: Credit, **changes: Any) -> None:
         """Save a credit, unless the changes leave it as it was."""
@@ -260,6 +271,7 @@ def merge(known: Credit | None, listed: Credit, now: datetime) -> Credit:
     return listed.model_copy(
         update={
             "detail": known.detail,
+            "estimate": known.estimate,
             "unreadable": known.unreadable,
             "appeared_at": known.appeared_at,
             "finished_at": now if just_finished else known.finished_at,
@@ -284,5 +296,10 @@ def needs_detail(known: Credit | None, current: Credit, now: datetime) -> bool:
 
 
 def is_reconciled(snapshot: Snapshot, credits_: list[Credit]) -> bool:
-    """Whether the credits add up to the invested capital that Cumplo reports, to the peso."""
-    return abs(sum(x.owed for x in credits_) - snapshot.invested) < 1
+    """
+    Whether the credits add up to the invested capital that Cumplo reports, to the peso.
+
+    Cumplo counts an investment since it's made, although the credit hasn't started.
+
+    """
+    return abs(sum(x.committed for x in credits_) - snapshot.invested) < 1

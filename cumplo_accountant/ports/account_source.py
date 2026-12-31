@@ -2,7 +2,7 @@
 
 from typing import NamedTuple, Protocol
 
-from cumplo_accountant.models import Credit, CreditDetail, Movement, Opportunity, Participant, Snapshot
+from cumplo_accountant.models import Credit, CreditDetail, Estimate, Movement, Opportunity, Participant, Snapshot
 
 
 class SourceError(Exception):
@@ -93,6 +93,10 @@ class AccountSource(Protocol):
 
     def get_opportunity(self, session: str, id_operation: int) -> Opportunity:
         """Get the current conditions of an opportunity, which fails if it's no longer open."""
+        ...
+
+    def get_estimate(self, session: str, credit: Credit) -> Estimate:
+        """Get what an investment is expected to earn, which fails if the opportunity is no longer open."""
         ...
 
     def invest(self, session: str, participant: Participant, id_operation: int, amount: int) -> None:

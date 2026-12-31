@@ -22,7 +22,7 @@ Investing is off unless `INVESTING_ENABLED` is `true` **and** the person allows 
 1. `POST /orders` receives `investment.requested` from investor, and reserves the account.
 2. It reads the opportunity, the credits and the balance again. Any problem means that nothing is sent (`blocked`).
 3. One transaction writes the order as `sending`. **Only who wrote it sends it, once**, without another login.
-4. Only answers seen in a real investment count (`answers.py`). Any other is `unknown`, which stops every other order.
+4. Only answers seen in a real investment count (`answers.py`). Any other is `unknown`, which stops every other order. No refusal has been seen yet.
 5. Each reading confirms the orders whose investment appeared. A person closes the rest with `/portfolio/orders/{id}/close`.
    What is in the account always wins, even over what a person closed.
 

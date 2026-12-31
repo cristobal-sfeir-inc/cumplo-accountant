@@ -6,6 +6,7 @@ any other way.
 
 """
 
+from collections.abc import Callable
 from http import HTTPMethod, HTTPStatus
 from http.cookiejar import CookieJar, DefaultCookiePolicy
 from typing import Any
@@ -72,13 +73,21 @@ class CumploClient:
         The name describes the request in logs and errors, because the path contains personal data.
 
         """
+        return self._retry(self._read_once, name, HTTPMethod.GET, path, session, params=params)
+
+    def simulate(self, path: str, session: str, payload: dict[str, Any]) -> Any:
+        """Simulate an investment, which changes nothing at Cumplo although it's a POST."""
+        return self._retry(self._read_once, "simulation", HTTPMethod.POST, path, session, json={"data": payload})
+
+    def _retry(self, read: Callable[..., Any], *args: Any, **options: Any) -> Any:
+        """Read something, trying again when the failure may be temporary."""
         retrying = Retrying(
             retry=retry_if_exception_type(SourceUnavailableError),
             stop=stop_after_attempt(MAX_ATTEMPTS),
             wait=self._wait,
             reraise=True,
         )
-        return retrying(self._get_once, name, path, session, params)
+        return retrying(read, *args, **options)
 
     def invest(self, session: str, payload: dict[str, Any]) -> httpx.Response:
         """
@@ -90,10 +99,10 @@ class CumploClient:
         headers = {"Cookie": f"{COOKIE}={session}"}
         return self._send(HTTPMethod.POST, f"/inversionistas{INVEST_PATH}", headers=headers, json={"data": payload})
 
-    def _get_once(self, name: str, path: str, session: str, params: dict[str, str | int] | None) -> Any:
+    def _read_once(self, name: str, method: HTTPMethod, path: str, session: str, **options: Any) -> Any:
         """Make a single reading."""
         headers = {"Cookie": f"{COOKIE}={session}"}
-        response = self._send(HTTPMethod.GET, f"/inversionistas{path}", headers=headers, params=params)
+        response = self._send(method, f"/inversionistas{path}", headers=headers, **options)
         if response.status_code == HTTPStatus.UNAUTHORIZED:
             raise SessionExpiredError(f"{name} needs a new login")
 

@@ -22,7 +22,6 @@ from google.cloud.firestore import Client
 from cumplo_accountant.business.connection import connect
 from cumplo_accountant.business.orders import BusyError, OrderService
 from cumplo_accountant.business.sync import Outcome, Synchronizer
-from cumplo_accountant.integrations.cumplo import answers
 from cumplo_accountant.integrations.firestore import FirestoreLedger, FirestoreOrderBook, FirestoreVault
 from cumplo_accountant.models import Connection, Loss, Order, OrderStatus, Participant, Permission
 from tests.conftest import USER, System
@@ -164,10 +163,8 @@ def test_same_order_from_many_workers(
     client: Client,
     ledger: FirestoreLedger,
     vault: FirestoreVault,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Should send one request, although every worker received the event and nobody is reserving the account."""
-    monkeypatch.setattr(answers, "ACCEPTED", [lambda x: x.status_code == 200])
     connect(system.source, vault, ledger, USER, EMAIL, PASSWORD)
     system.cumplo.balance = 10_000_000
     system.cumplo.offer(7)
