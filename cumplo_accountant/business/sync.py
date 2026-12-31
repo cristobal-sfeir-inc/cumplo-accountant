@@ -132,27 +132,31 @@ class Synchronizer:
         deadline = self._clock() + TIME_BUDGET
         session = Session(self._source, self._vault, connection)
 
+        state = self._ledger.get_state(id_user)
+        is_first = not state or not state.as_of
         listed = session.read(lambda x: self._source.get_credits(x, participant))
         snapshot = session.read(lambda x: self._source.get_snapshot(x, participant))
         now = self._clock()
-        pending = self._save_list(id_user, listed, now)
+        pending = self._save_list(id_user, listed, now, is_first=is_first)
         self._sync_movements(session, connection)
         totals = {"snapshot": snapshot, "as_of": now, "reconciled": is_reconciled(snapshot, listed), "error": None}
-        state = self._ledger.get_state(id_user)
-        if state and not state.as_of:
+        if is_first:
             # NOTE: The first reading takes many minutes, and the totals are already known
             self._ledger.update_state(id_user, unread_credits=len(pending), **totals)
         unread, finished = self._sync_details(session, connection, pending, deadline)
         self._ledger.update_state(id_user, unread_credits=unread, **totals)
         return Outcome.COMPLETE if finished else Outcome.PARTIAL
 
-    def _save_list(self, id_user: str, listed: list[Credit], now: datetime) -> list[Credit]:
+    def _save_list(self, id_user: str, listed: list[Credit], now: datetime, *, is_first: bool) -> list[Credit]:
         """Keep what the list says, and return the credits whose detail has to be read."""
         known = {x.id: x for x in self._ledger.get_credits(id_user)}
         if missing := known.keys() - {x.id for x in listed}:
             raise SourceFormatError(f"{len(missing)} known credits are missing from the list")
 
         current = [merge(known.get(x.id), x, now) for x in listed]
+        for credit in current:
+            if not is_first and credit.id not in known:
+                credit.appeared_at = now
         pending = [x for x in current if needs_detail(known.get(x.id), x, now)]
         for credit in pending:
             credit.outdated = credit.status.is_final
@@ -189,8 +193,13 @@ class Synchronizer:
                 continue
             in_a_row = 0
             check_payments(id_user, detail)
-            mark_new_payments(credit, detail, self._clock())
-            self._save_if_changed(id_user, credit, detail=detail, outdated=False, unreadable=False)
+            now = self._clock()
+            mark_new_payments(credit, detail, now)
+            # NOTE: A new credit is announced with its schedule, so it counts since that's known
+            appeared_at = now if credit.appeared_at and not credit.installments else credit.appeared_at
+            self._save_if_changed(
+                id_user, credit, detail=detail, appeared_at=appeared_at, outdated=False, unreadable=False
+            )
         return unreadable, True
 
     def _save_if_changed(self, id_user: str, credit: Credit, **changes: Any) -> None:
@@ -241,6 +250,7 @@ def merge(known: Credit | None, listed: Credit, now: datetime) -> Credit:
         update={
             "detail": known.detail,
             "unreadable": known.unreadable,
+            "appeared_at": known.appeared_at,
             "finished_at": now if just_finished else known.finished_at,
         }
     )

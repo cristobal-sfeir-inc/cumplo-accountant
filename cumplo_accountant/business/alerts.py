@@ -1,5 +1,5 @@
 """
-Announces what somebody holds, received payments and the summary of each month.
+Announces what somebody holds, new investments, received payments and the summary of each month.
 
 The same alerts are announced on every reading for some days. Whoever sends them does it once, and uses the rest to try
 again when WhatsApp refuses a message.
@@ -9,7 +9,15 @@ again when WhatsApp refuses a message.
 from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime, timedelta
 
-from cumplo_common.models import Holding, Holdings, MonthlySummary, PrivateEvent, PublicEvent, ReceivedPayment
+from cumplo_common.models import (
+    CreatedInvestment,
+    Holding,
+    Holdings,
+    MonthlySummary,
+    PrivateEvent,
+    PublicEvent,
+    ReceivedPayment,
+)
 
 from cumplo_accountant.business import portfolio, profit
 from cumplo_accountant.models import Credit, CreditStatus, Loss, PortfolioState
@@ -37,6 +45,9 @@ class AlertService:
         state = self._ledger.get_state(id_user)
         if state and (holdings := get_holdings(credits_, state)):
             self._announcer.announce(id_user, PrivateEvent.PORTFOLIO_UPDATED, holdings)
+
+        for investment in get_new_investments(credits_, now):
+            self._announcer.announce(id_user, PublicEvent.INVESTMENT_CREATED, investment)
 
         for payment in get_recent_payments(credits_, losses, now):
             self._announcer.announce(id_user, PublicEvent.PAYMENT_RECEIVED, payment)
@@ -71,6 +82,33 @@ def get_holdings(credits_: Iterable[Credit], state: PortfolioState) -> Holdings 
             if not x.status.is_final
         ],
     )
+
+
+def get_new_investments(credits_: Iterable[Credit], now: datetime) -> list[CreatedInvestment]:
+    """
+    Get the investments that appeared in the latest days, once their schedule is known.
+
+    Those of the first reading never count.
+
+    """
+    recent = [
+        x
+        for x in credits_
+        if x.appeared_at
+        and now - x.appeared_at <= ANNOUNCED_FOR
+        and x.installments
+        and x.status is not CreditStatus.REJECTED
+    ]
+    return [
+        CreatedInvestment(
+            id=x.id,
+            borrower=x.borrower,
+            amount=x.amount,
+            profit=sum(y.net_amount for y in x.installments) - x.amount - x.entry_fee,
+            days=max(0, (max(y.due_date for y in x.installments) - x.invested_at).days),
+        )
+        for x in sorted(recent, key=lambda x: x.id)
+    ]
 
 
 def get_recent_payments(credits_: Iterable[Credit], losses: dict[int, Loss], now: datetime) -> list[ReceivedPayment]:

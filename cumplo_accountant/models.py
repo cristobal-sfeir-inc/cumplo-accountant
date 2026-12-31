@@ -142,6 +142,7 @@ class Credit(BaseModel):
     status: CreditStatus
     days_late: int = 0
     finished_at: datetime | None = None  # NOTE: Missing if it had already finished when it was first seen
+    appeared_at: datetime | None = None  # NOTE: When its schedule was known. Missing if it was there from the beginning
     detail: CreditDetail | None = None
     outdated: bool = False  # NOTE: It changed, and its detail hasn't been read since
     unreadable: bool = False  # NOTE: The last attempt to read its detail failed
@@ -155,6 +156,11 @@ class Credit(BaseModel):
     def entry_fee(self) -> int:
         """What was charged for investing."""
         return (self.detail.entry_fee if self.detail else None) or 0
+
+    @property
+    def installments(self) -> list[Installment]:
+        """Get the payment schedule, which may not be known at first."""
+        return self.detail.installments if self.detail else []
 
     @property
     def payments(self) -> list[Payment]:
