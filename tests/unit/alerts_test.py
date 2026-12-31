@@ -1,12 +1,20 @@
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
-from cumplo_common.models import BaseModel, Holdings, MonthlySummary, PrivateEvent, PublicEvent, ReceivedPayment
+from cumplo_common.models import (
+    BaseModel,
+    CreatedInvestment,
+    Holdings,
+    MonthlySummary,
+    PrivateEvent,
+    PublicEvent,
+    ReceivedPayment,
+)
 
 from cumplo_accountant.business.alerts import AlertService, get_summary
 from cumplo_accountant.business.sync import Outcome
 from tests.conftest import USER, System
-from tests.fake_cumplo import payment
+from tests.fake_cumplo import installment, payment
 from tests.unit.profit_test import build, pay
 
 DAY = 24 * 60 * 60
@@ -31,6 +39,11 @@ class Announcements:
         self._service.run(USER)
         return [x.id for _, x in self.received if isinstance(x, ReceivedPayment)]
 
+    @property
+    def investments(self) -> list[CreatedInvestment]:
+        """Get the new investments announced in the latest reading."""
+        return [x for _, x in self.received if isinstance(x, CreatedInvestment)]
+
 
 @pytest.fixture
 def announcements(system: System) -> Announcements:
@@ -43,6 +56,71 @@ def test_first_reading(system: System, announcements: Announcements) -> None:
     system.cumplo.add(1, "PAGADA", payments=[payment(1, 100_000, 5_000, at="2027-01-14")])
     system.connect()
     assert announcements.read() == announcements.read() == []
+
+
+def test_first_reading_with_many_credits(system: System, announcements: Announcements) -> None:
+    """Should announce no investment that was there before connecting the account."""
+    for id_ in range(1, 401):
+        system.cumplo.add(id_, "PAGADA" if id_ % 4 else "ACTIVADA")
+    system.connect()
+    rounds = 1
+    while system.sync.run(USER) is Outcome.PARTIAL:  # NOTE: There are too many for a single reading
+        rounds += 1
+    assert rounds > 1
+    for _ in range(2):
+        announcements.read()
+        assert announcements.investments == []
+
+
+def test_new_investments(system: System, announcements: Announcements) -> None:
+    """Should announce each one for three days, even two in the same funding request."""
+    system.cumplo.add(1)
+    system.connect()
+    announcements.read()
+
+    schedule = [installment(1, "2027-02-13", 50_000, 53_000), installment(2, "2027-03-15", 50_000, 52_000)]
+    for id_ in (2, 3):
+        system.cumplo.add(id_, amount=100_000, installments=schedule, operation=9, fecha="2027-01-14")
+    announcements.read()
+    first, second = announcements.investments
+    assert (first.id, first.borrower, first.amount, first.profit, first.days) == (2, "Borrower", 100_000, 4_500, 60)
+    assert second.id == 3
+
+    for days, expected in ((2, 2), (2, 0)):
+        system.clock.advance(days * DAY)
+        announcements.read()
+        assert len(announcements.investments) == expected
+
+
+def test_investment_without_schedule(system: System, announcements: Announcements) -> None:
+    """Should wait for it, however long it takes, and then announce it for three days."""
+    system.connect()
+    announcements.read()
+    system.cumplo.add(1, "RECAUDACION")
+    system.cumplo.details[1]["cronograma_retornos"]["items"] = []
+    for _ in range(3):
+        announcements.read()
+        assert announcements.investments == []
+        system.clock.advance(2 * DAY)
+
+    system.cumplo.add(1)
+    announcements.read()
+    assert [x.id for x in announcements.investments] == [1]
+    system.clock.advance(2 * DAY)
+    announcements.read()
+    assert [x.id for x in announcements.investments] == [1]
+    system.clock.advance(2 * DAY)
+    announcements.read()
+    assert announcements.investments == []
+
+
+def test_rejected_investment(system: System, announcements: Announcements) -> None:
+    """Should not announce what never started."""
+    system.connect()
+    announcements.read()
+    system.cumplo.add(1, "RECHAZADA", installments=[installment(1, "2027-02-13", 100_000, 105_000)])
+    announcements.read()
+    assert announcements.investments == []
 
 
 def test_new_payments(system: System, announcements: Announcements) -> None:
