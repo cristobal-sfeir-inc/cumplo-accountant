@@ -1,6 +1,6 @@
 import json
 from base64 import b64encode
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -13,8 +13,11 @@ from cumplo_accountant import dependencies
 from cumplo_accountant.main import app
 from tests.conftest import USER, System
 from tests.fake_cumplo import EMAIL, PASSWORD, payment
+from tests.memory import MemoryOrderBook
 
 HEADERS = {"X-API-KEY": "key"}
+NOW = datetime(2027, 1, 4, 12, tzinfo=UTC)
+UNLIMITED = {"enabled": True, "maximum_per_order": 100_000, "orders_left": None}
 LOGIN = {"email": EMAIL, "password": PASSWORD}
 
 
@@ -34,8 +37,18 @@ def announcer() -> MagicMock:
 
 
 @pytest.fixture
-def api(
-    system: System, user: User, queue: MagicMock, announcer: MagicMock, monkeypatch: pytest.MonkeyPatch
+def book() -> MemoryOrderBook:
+    return MemoryOrderBook()
+
+
+@pytest.fixture
+def api(  # noqa: PLR0913, PLR0917
+    system: System,
+    user: User,
+    queue: MagicMock,
+    announcer: MagicMock,
+    book: MemoryOrderBook,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> TestClient:
     users = MagicMock()
     users.get.return_value = user
@@ -47,13 +60,14 @@ def api(
         dependencies.get_queue: lambda: queue,
         dependencies.get_synchronizer: lambda: system.sync,
         dependencies.get_announcer: lambda: announcer,
+        dependencies.get_book: lambda: book,
     }
     monkeypatch.setattr(app, "dependency_overrides", overrides)
     return TestClient(app)
 
 
-def event() -> dict[str, object]:
-    data = b64encode(json.dumps({}).encode()).decode()
+def event(content: dict[str, object] | None = None) -> dict[str, object]:
+    data = b64encode(json.dumps(content or {}).encode()).decode()
     return {"message": {"messageId": "1", "data": data, "attributes": {"id_user": USER}}, "subscription": "x"}
 
 
@@ -202,7 +216,83 @@ def test_partial_reading_continues(api: TestClient, system: System, queue: Magic
 
 
 def test_cannot_move_money() -> None:
-    """Should not contain any way to invest, withdraw or transfer."""
+    """Should not contain any way to move money, except for investing in a single place."""
     code = "\n".join(x.read_text() for x in Path("cumplo_accountant").rglob("*.py")).lower()
-    assert code.count("httpmethod.post") == 1  # The login
+    assert code.count("httpmethod.post") == 2  # The login, and the investment
+    assert code.count("_client.invest(") == code.count("_source.invest(") == 1
     assert not [x for x in ("withdraw", "/reserve", "transfers", "bank-accounts", "bank_account") if x in code]
+
+
+def order() -> dict[str, object]:
+    expiry = datetime.now(UTC) + timedelta(minutes=10)
+    terms = {"entry_fee": 0, "irr": "20.5", "due_date": "2027-06-01", "installments": 1}
+    return {"id": 7, "amount": 100_000, "expires_at": expiry.isoformat(), **terms}
+
+
+def test_orders_are_off_by_default(api: TestClient, system: System, announcer: MagicMock) -> None:
+    """Should send nothing in an ordinary deployment, and say why."""
+    system.cumplo.offer(7)
+    system.connect()
+    api.put("/portfolio/orders/permission", json=UNLIMITED, headers=HEADERS)
+    assert api.post("/orders", json=event(order())).status_code == 204
+    assert announcer.announce.call_args.args[2].reason == "Investing is switched off"
+    assert not system.cumplo.orders
+
+
+def test_order(
+    api: TestClient,
+    system: System,
+    book: MemoryOrderBook,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Should go from the permission to an unclear order that a person closes."""
+    monkeypatch.setattr(dependencies, "INVESTING_ENABLED", True)
+    system.cumplo.offer(7)
+    system.connect()
+    assert api.get("/portfolio/orders", headers=HEADERS).json() == {
+        "permission": {"enabled": False, "maximum_per_order": None, "orders_left": None},
+        "orders": [],
+    }
+    permission = {"enabled": True, "maximum_per_order": 100_000, "orders_left": 1}
+    assert api.put("/portfolio/orders/permission", json=permission, headers=HEADERS).json() == permission
+
+    assert api.post("/orders", json=order(), headers=HEADERS).status_code == 403
+    assert not system.cumplo.orders
+    assert api.post("/orders", json=event(order())).status_code == 204
+    assert len(system.cumplo.orders) == 1
+    assert "needs attention" in caplog.text
+    answer = api.get("/portfolio/orders", headers=HEADERS).json()
+    assert (answer["permission"]["orders_left"], answer["orders"][0]["status"]) == (0, "unknown")
+
+    path = "/portfolio/orders/7/close"
+    assert api.post(path, json={"invested": True}, headers=HEADERS).status_code == 409
+    system.clock.advance(400)
+    system.sync.run(USER)
+    monkeypatch.setattr(book, "orders", {k: v.model_copy(update={"created_at": NOW}) for k, v in book.orders.items()})
+    assert api.post(path, json={"invested": True}).status_code == 401
+    assert api.post(path, json={"invested": True}, headers=HEADERS).json() == {"status": "confirmed"}
+    assert api.post(path, json={"invested": True}, headers=HEADERS).status_code == 409
+
+
+def test_order_while_reading(api: TestClient, system: System, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Should fail, so that it's delivered again."""
+    monkeypatch.setattr(dependencies, "INVESTING_ENABLED", True)
+    system.cumplo.offer(7)
+    system.connect()
+    api.put("/portfolio/orders/permission", json=UNLIMITED, headers=HEADERS)
+    system.ledger.acquire(USER, datetime.now(UTC), timedelta(minutes=5))
+    assert api.post("/orders", json=event(order())).status_code == 503
+    assert not system.cumplo.orders
+
+
+@pytest.mark.parametrize(
+    "change", [{"maximum_per_order": 0}, {"orders_left": -1}, {"enabled": "maybe"}, {"order_left": 1}]
+)
+def test_wrong_permission(api: TestClient, change: dict) -> None:
+    """Should refuse it and keep nothing, even if something is only missing."""
+    permission: dict = {"enabled": True, "maximum_per_order": 100_000, "orders_left": 1}
+    assert api.put("/portfolio/orders/permission", json=permission | change, headers=HEADERS).status_code == 422
+    del permission["orders_left"]
+    assert api.put("/portfolio/orders/permission", json=permission, headers=HEADERS).status_code == 422
+    assert not api.get("/portfolio/orders", headers=HEADERS).json()["permission"]["enabled"]

@@ -1,5 +1,6 @@
 """Imitation of Cumplo with invented accounts, which can fail in many ways."""
 
+import json
 from collections import Counter
 from collections.abc import Callable
 from typing import Any
@@ -9,6 +10,7 @@ import httpx
 EMAIL, PASSWORD = "someone@example.com", "invented-password"
 RUT, ID_PARTICIPANT = "1-9", 77
 PAGE_SIZE = 100
+FIRST_ORDERED = 9000
 
 Failure = Callable[[httpx.Request], httpx.Response | None]
 
@@ -62,6 +64,10 @@ class FakeCumplo:
         self.failures: dict[str, Failure] = {}
         self.announced: int | None = None
         self.cookies_received: list[str] = []
+        self.opportunities: dict[int, dict[str, Any]] = {}
+        self.orders: list[dict[str, Any]] = []  # NOTE: Every one that arrived, whatever was answered
+        self.after_investing: Failure | None = None  # NOTE: It fails once the money was invested
+        self.hides_new_credits = False
         self.transport = httpx.MockTransport(self._answer)
 
     def add(  # noqa: PLR0913, PLR0917
@@ -109,6 +115,17 @@ class FakeCumplo:
             },
         }
 
+    def offer(self, id_: int, **changes: Any) -> None:
+        """Add or replace an opportunity."""
+        self.opportunities[id_] = {
+            "moneda": "CLP",
+            "max_inversion": 5_000_000.7,
+            "tir": 20.5,
+            "fecha_vencimiento": "2027-06-01T00:00:00.000Z",
+            "cuotas": 0,
+            **changes,
+        }
+
     def expire_sessions(self) -> None:
         """Close every session."""
         self.sessions.clear()
@@ -126,6 +143,20 @@ class FakeCumplo:
             return response
         return self._log_in(request) if name == "login" else self._read(request, body)
 
+    def _invest(self, request: httpx.Request) -> Callable[[], Any]:
+        """Take an order, even a repeated one, because it isn't known if Cumplo refuses them."""
+        order = json.loads(request.content)["data"]
+        assert set(order) == {"operacion", "monto", "inversionista"}
+        self.orders.append(order)
+
+        def accept() -> dict[str, Any]:
+            id_ = FIRST_ORDERED + len(self.orders)
+            self.add(id_, amount=order["monto"], operation=order["operacion"], fecha="2027-01-04")
+            self.balance -= order["monto"]
+            return {"id": id_}
+
+        return accept
+
     def _log_in(self, request: httpx.Request) -> httpx.Response:
         self.logins += 1
         if self.password.encode() not in request.content:
@@ -137,6 +168,8 @@ class FakeCumplo:
         if request.headers.get("cookie", "").removeprefix("bff_session=") not in self.sessions:
             return httpx.Response(401)
         answer = body()
+        if request.method == "POST" and self.after_investing and (late := self.after_investing(request)) is not None:
+            return late
         return httpx.Response(200, json=answer) if answer is not None else httpx.Response(400)
 
     def _route(self, request: httpx.Request) -> tuple[str, Callable[[], Any]]:  # noqa: PLR0911
@@ -153,6 +186,12 @@ class FakeCumplo:
             return "summary", self._get_summary
         if path.startswith("/portfolio/movements"):
             return "movements", lambda: self._get_movements(page)
+        if path == "/investments/CL":
+            assert request.method == "POST"
+            return "invest", self._invest(request)
+        if path.startswith("/investments/opportunity/"):
+            offered = self.opportunities.get(int(parts[2]))
+            return "opportunity", lambda: offered and {"data": {"attributes": offered}}
         if path.startswith("/investments/CL/"):
             return "credits", lambda: self._get_credits(page)
         assert parts[0] == "investments"
@@ -173,6 +212,8 @@ class FakeCumplo:
 
     def _get_credits(self, page: int) -> dict[str, Any]:
         items = sorted(self.credits.values(), key=lambda x: -x["id"])
+        if self.hides_new_credits:
+            items = [x for x in items if x["id"] <= FIRST_ORDERED]
         total = len(items) if self.announced is None else self.announced
         pagination = {"cantidadPaginas": -(-len(items) // PAGE_SIZE), "total": total}
         return {"data": {"inversiones": self._page(items, page), "meta": {"paginacion": pagination}}}

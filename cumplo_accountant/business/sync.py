@@ -65,6 +65,17 @@ class Session:
             self._token = self._login()
             return request(self._token)
 
+    def send[Result](self, request: Callable[[str], Result]) -> Result:
+        """
+        Do something that must never be repeated, with a session that already worked.
+
+        It never logs in, because then it would have to be repeated.
+
+        """
+        if not self._token:
+            raise SessionExpiredError("There's no session")
+        return request(self._token)
+
     def _login(self) -> str:
         """
         Log in and keep the session.

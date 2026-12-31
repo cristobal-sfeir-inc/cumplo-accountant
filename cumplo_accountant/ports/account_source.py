@@ -2,7 +2,7 @@
 
 from typing import NamedTuple, Protocol
 
-from cumplo_accountant.models import Credit, CreditDetail, Movement, Participant, Snapshot
+from cumplo_accountant.models import Credit, CreditDetail, Movement, Opportunity, Participant, Snapshot
 
 
 class SourceError(Exception):
@@ -41,6 +41,12 @@ class LoginRejectedError(SourceError):
     reason = "Cumplo rejected the email or password"
 
 
+class OrderRejectedError(SourceError):
+    """Raised only when Cumplo explicitly refuses to invest, so that it's certain that nothing was invested."""
+
+    reason = "Cumplo rejected the investment"
+
+
 class MovementPage(NamedTuple):
     """Some of the movements, the latest first."""
 
@@ -52,7 +58,7 @@ class AccountSource(Protocol):
     """
     Origin of the information of an account.
 
-    It can only read. Every method may raise `SourceError`.
+    Every method may raise `SourceError`. All of them only read, except `invest`.
 
     """
 
@@ -83,4 +89,17 @@ class AccountSource(Protocol):
 
     def get_movements(self, session: str, participant: Participant, page: int) -> MovementPage:
         """Get a page of movements, which must not be after the last one."""
+        ...
+
+    def get_opportunity(self, session: str, id_operation: int) -> Opportunity:
+        """Get the current conditions of an opportunity, which fails if it's no longer open."""
+        ...
+
+    def invest(self, session: str, participant: Participant, id_operation: int, amount: int) -> None:
+        """
+        Invest, with a single request that is never repeated.
+
+        If it raises anything other than `OrderRejectedError`, it isn't known whether the money was invested.
+
+        """
         ...

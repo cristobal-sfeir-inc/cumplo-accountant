@@ -12,16 +12,18 @@ from fastapi import Depends, HTTPException, Request
 from google.cloud.firestore import Client
 
 from cumplo_accountant.business.alerts import AlertService
+from cumplo_accountant.business.orders import OrderService
 from cumplo_accountant.business.sync import Synchronizer
 from cumplo_accountant.integrations.cumplo import CumploAccountSource, CumploClient
 from cumplo_accountant.integrations.cumplo.client import build_http
-from cumplo_accountant.integrations.firestore import FirestoreLedger, FirestoreVault
+from cumplo_accountant.integrations.firestore import FirestoreLedger, FirestoreOrderBook, FirestoreVault
 from cumplo_accountant.integrations.pubsub import PubSubAnnouncer, PubSubSyncQueue
 from cumplo_accountant.models import PortfolioState
-from cumplo_accountant.ports import AccountSource, Announcer, Ledger, SyncQueue, Vault
+from cumplo_accountant.ports import AccountSource, Announcer, Ledger, OrderBook, SyncQueue, Vault
 from cumplo_accountant.utils.constants import (
     ACCOUNTS_DATABASE,
     CUMPLO_API_HOST,
+    INVESTING_ENABLED,
     PASSWORDS_ENCRYPTION_KEY,
     PROJECT_ID,
 )
@@ -51,6 +53,12 @@ def get_ledger() -> Ledger:
     return FirestoreLedger(_get_database())
 
 
+@lru_cache(maxsize=1)
+def get_book() -> OrderBook:
+    """Get where the orders are kept."""
+    return FirestoreOrderBook(_get_database())
+
+
 def get_queue() -> SyncQueue:
     """Get where readings are requested."""
     return PubSubSyncQueue()
@@ -71,6 +79,8 @@ CurrentSource = Annotated[AccountSource, Depends(get_source)]
 CurrentVault = Annotated[Vault, Depends(get_vault)]
 CurrentLedger = Annotated[Ledger, Depends(get_ledger)]
 CurrentQueue = Annotated[SyncQueue, Depends(get_queue)]
+CurrentBook = Annotated[OrderBook, Depends(get_book)]
+CurrentAnnouncer = Annotated[Announcer, Depends(get_announcer)]
 
 
 def get_synchronizer(source: CurrentSource, vault: CurrentVault, ledger: CurrentLedger) -> Synchronizer:
@@ -78,7 +88,19 @@ def get_synchronizer(source: CurrentSource, vault: CurrentVault, ledger: Current
     return Synchronizer(source, vault, ledger)
 
 
-def get_alerts(ledger: CurrentLedger, announcer: Annotated[Announcer, Depends(get_announcer)]) -> AlertService:
+def get_orders(  # noqa: PLR0913, PLR0917
+    source: CurrentSource,
+    vault: CurrentVault,
+    ledger: CurrentLedger,
+    book: CurrentBook,
+    announcer: CurrentAnnouncer,
+    queue: CurrentQueue,
+) -> OrderService:
+    """Get who sends the orders."""
+    return OrderService(source, vault, ledger, book, announcer, queue, enabled=INVESTING_ENABLED)
+
+
+def get_alerts(ledger: CurrentLedger, announcer: CurrentAnnouncer) -> AlertService:
     """Get who decides what to announce."""
     return AlertService(ledger, announcer)
 
@@ -94,5 +116,6 @@ def get_state(id_user: CurrentUser, ledger: CurrentLedger) -> PortfolioState:
 
 
 CurrentSynchronizer = Annotated[Synchronizer, Depends(get_synchronizer)]
+CurrentOrders = Annotated[OrderService, Depends(get_orders)]
 CurrentAlerts = Annotated[AlertService, Depends(get_alerts)]
 CurrentState = Annotated[PortfolioState, Depends(get_state)]

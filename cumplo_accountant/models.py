@@ -7,6 +7,7 @@ Amounts are Chilean pesos.
 
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from enum import StrEnum
 
 from cumplo_common.models.base_model import BaseModel
@@ -166,6 +167,75 @@ class Credit(BaseModel):
     def payments(self) -> list[Payment]:
         """Everything received, in order."""
         return self.detail.payments if self.detail else []
+
+
+class Opportunity(BaseModel):
+    """Current conditions of a funding request that is still open."""
+
+    id: int
+    currency: str
+    remaining: int
+    irr: Decimal
+    due_date: date
+    installments: int
+
+
+class OrderStatus(StrEnum):
+    """
+    What happened to an order that was sent.
+
+    Those that aren't sent are never kept.
+
+    """
+
+    SENDING = "sending"  # Somebody is sending it, or died while doing it
+    ACCEPTED = "accepted"
+    CONFIRMED = "confirmed"
+    REJECTED = "rejected"
+    UNKNOWN = "unknown"  # It may have been invested
+
+    @property
+    def is_unresolved(self) -> bool:
+        """Whether nothing else can be sent until it's clear what happened."""
+        return self in {OrderStatus.SENDING, OrderStatus.UNKNOWN}
+
+    @property
+    def is_final(self) -> bool:
+        """Whether it's known what happened."""
+        return self in {OrderStatus.CONFIRMED, OrderStatus.REJECTED}
+
+    def can_become(self, status: "OrderStatus") -> bool:
+        """
+        Whether a change is possible.
+
+        What is in the account always wins.
+
+        """
+        return not self.is_final or (self is OrderStatus.REJECTED and status is OrderStatus.CONFIRMED)
+
+
+class Order(BaseModel):
+    """Investment sent to Cumplo, or about to be."""
+
+    id: int  # NOTE: Of the funding request, so that there's never more than one
+    amount: int
+    status: OrderStatus = OrderStatus.SENDING
+    reason: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class Permission(BaseModel):
+    """
+    What the system may invest for somebody.
+
+    Nothing, unless they say otherwise.
+
+    """
+
+    enabled: bool = False
+    maximum_per_order: int | None = Field(default=None, gt=0)
+    orders_left: int | None = Field(default=None, ge=0)  # Without a value, there's no maximum
 
 
 class Loss(BaseModel):

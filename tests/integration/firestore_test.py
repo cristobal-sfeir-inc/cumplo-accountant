@@ -8,17 +8,23 @@ See `make integration`.
 import os
 from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
+from unittest.mock import MagicMock
 
 import pytest
 import ulid
 from cryptography.fernet import Fernet
+from cumplo_common.models import InvestmentRequest
+from google.api_core.exceptions import Aborted
 from google.cloud.firestore import Client
 
 from cumplo_accountant.business.connection import connect
+from cumplo_accountant.business.orders import BusyError, OrderService
 from cumplo_accountant.business.sync import Outcome, Synchronizer
-from cumplo_accountant.integrations.firestore import FirestoreLedger, FirestoreVault
-from cumplo_accountant.models import Connection, Loss, Participant
+from cumplo_accountant.integrations.cumplo import answers
+from cumplo_accountant.integrations.firestore import FirestoreLedger, FirestoreOrderBook, FirestoreVault
+from cumplo_accountant.models import Connection, Loss, Order, OrderStatus, Participant, Permission
 from tests.conftest import USER, System
 from tests.fake_cumplo import EMAIL, PASSWORD, payment
 
@@ -133,3 +139,65 @@ def test_nothing_readable_is_stored(client: Client, vault: FirestoreVault) -> No
     vault.delete(USER)
     assert not vault.save_session(new, "session-2")
     assert vault.get(USER) is None
+
+
+def test_orders(client: Client) -> None:
+    """Should allow nothing at first, keep everything and never change what is final."""
+    book = FirestoreOrderBook(client)
+    order = Order(id=1, amount=100_000, created_at=NOW, updated_at=NOW)
+    assert book.get_permission(USER) == Permission()
+    assert book.claim(USER, order) == "Investing isn't allowed"
+    assert book.get(USER, 1) is None
+
+    book.set_permission(USER, Permission(enabled=True, maximum_per_order=100_000, orders_left=1))
+    assert book.claim(USER, order) is None
+    assert book.get_permission(USER).orders_left == 0
+    assert book.claim(USER, order) == "There are no orders left"
+    book.settle(USER, 1, OrderStatus.CONFIRMED, NOW)
+    book.settle(USER, 1, OrderStatus.UNKNOWN, NOW, "Late")
+    [saved] = book.get_all(USER)
+    assert (saved.status, saved.reason) == (OrderStatus.CONFIRMED, None)
+
+
+def test_same_order_from_many_workers(
+    system: System,
+    client: Client,
+    ledger: FirestoreLedger,
+    vault: FirestoreVault,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Should send one request, although every worker received the event and nobody is reserving the account."""
+    monkeypatch.setattr(answers, "ACCEPTED", [lambda x: x.status_code == 200])
+    connect(system.source, vault, ledger, USER, EMAIL, PASSWORD)
+    system.cumplo.balance = 10_000_000
+    system.cumplo.offer(7)
+    book = FirestoreOrderBook(client)
+    book.set_permission(USER, Permission(enabled=True, maximum_per_order=100_000))
+    always_free = MagicMock(wraps=ledger)
+    always_free.acquire = MagicMock(return_value="x")
+    always_free.release = MagicMock()
+    request = InvestmentRequest.model_validate({
+        "id": 7,
+        "amount": 100_000,
+        "entry_fee": 0,
+        "irr": "20.5",
+        "due_date": "2027-06-01",
+        "installments": 1,
+        "expires_at": system.clock() + timedelta(minutes=5),
+    })
+
+    def execute(_: int) -> None:
+        service = OrderService(
+            system.source, vault, always_free, book, MagicMock(), MagicMock(), system.clock, enabled=True
+        )
+        # NOTE: With so many workers, Firestore gives up before anything is sent
+        with suppress(BusyError, Aborted, ValueError):
+            service.execute(USER, request)
+
+    with ThreadPoolExecutor(COPIES) as executor:
+        list(executor.map(execute, range(COPIES)))
+    assert len(system.cumplo.orders) <= 1
+    system.clock.advance(121)
+    execute(0)
+    assert len(system.cumplo.orders) == 1
+    assert book.get(USER, 7)

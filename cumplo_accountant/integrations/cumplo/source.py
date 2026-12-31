@@ -4,12 +4,20 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
-from cumplo_accountant.models import Credit, CreditDetail, Participant, Snapshot
+from cumplo_accountant.models import Credit, CreditDetail, Opportunity, Participant, Snapshot
 from cumplo_accountant.ports import MovementPage, SourceFormatError
 
-from . import mapper
+from . import answers, mapper
 from .client import CumploClient
-from .schemas import BalanceList, CreditPage, DetailSchema, MovementList, ParticipantList, SummarySchema
+from .schemas import (
+    BalanceList,
+    CreditPage,
+    DetailSchema,
+    MovementList,
+    OpportunitySchema,
+    ParticipantList,
+    SummarySchema,
+)
 
 COUNTRY = "CL"
 CURRENCY = "CLP"
@@ -18,7 +26,7 @@ MAX_PAGES = 100
 
 
 class CumploAccountSource:
-    """Reads accounts from Cumplo."""
+    """Reads accounts from Cumplo, and invests."""
 
     def __init__(self, client: CumploClient) -> None:
         self._client = client
@@ -77,6 +85,22 @@ class CumploAccountSource:
         except ValueError:
             raise SourceFormatError("A movement has an unknown date format") from None
         return MovementPage(movements, is_last=page * PAGE_SIZE >= answer.total)
+
+    def get_opportunity(self, session: str, id_operation: int) -> Opportunity:
+        """Get the current conditions of an opportunity, because Cumplo answers 400 once it's closed."""
+        path = f"/investments/opportunity/{id_operation}/{COUNTRY}/history"
+        answer = self._parse(OpportunitySchema, self._client.get("opportunity", path, session))
+        return mapper.to_opportunity(id_operation, answer)
+
+    def invest(self, session: str, participant: Participant, id_operation: int, amount: int) -> None:
+        """
+        Invest, with a single request that is never repeated.
+
+        If it raises anything other than `OrderRejectedError`, it isn't known whether the money was invested.
+
+        """
+        payload = {"operacion": id_operation, "monto": amount, "inversionista": participant.rut}
+        answers.check(self._client.invest(session, payload))
 
     @staticmethod
     def _parse[Schema: BaseModel](schema: type[Schema], data: Any) -> Schema:
