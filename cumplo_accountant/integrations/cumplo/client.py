@@ -1,7 +1,8 @@
 """
 HTTP client for the private endpoints of Cumplo's API.
 
-It only knows about requests and responses, and it can only log in and read.
+It only knows about requests and responses. It can log in, read and invest, and it must never be able to move money in
+any other way.
 
 """
 
@@ -24,6 +25,7 @@ from cumplo_accountant.ports import (
 from cumplo_accountant.utils.constants import CUMPLO_CLIENT_KEY, CUMPLO_CLIENT_NAME
 
 COOKIE = "bff_session"
+INVEST_PATH = "/investments/CL"
 MAX_ATTEMPTS = 3
 TIMEOUT = httpx.Timeout(30, connect=5)
 DEFAULT_WAIT = wait_random_exponential(multiplier=0.5, max=5)
@@ -77,6 +79,16 @@ class CumploClient:
             reraise=True,
         )
         return retrying(self._get_once, name, path, session, params)
+
+    def invest(self, session: str, payload: dict[str, Any]) -> httpx.Response:
+        """
+        Invest, with a single request.
+
+        It must never be repeated, whatever the answer is. Cumplo isn't known to detect duplicates.
+
+        """
+        headers = {"Cookie": f"{COOKIE}={session}"}
+        return self._send(HTTPMethod.POST, f"/inversionistas{INVEST_PATH}", headers=headers, json={"data": payload})
 
     def _get_once(self, name: str, path: str, session: str, params: dict[str, str | int] | None) -> Any:
         """Make a single reading."""

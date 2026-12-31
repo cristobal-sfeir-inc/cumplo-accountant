@@ -11,6 +11,7 @@ from cumplo_accountant.models import (
     CreditStatus,
     Installment,
     Movement,
+    Opportunity,
     Payment,
     Snapshot,
     StatusChange,
@@ -24,6 +25,7 @@ from .schemas import (
     DetailSchema,
     InstallmentSchema,
     MovementSchema,
+    OpportunitySchema,
     PaymentSchema,
     StatusSchema,
     SummarySchema,
@@ -93,6 +95,18 @@ def to_credit(credit: CreditSchema) -> Credit:
         outstanding=credit.capital_insoluto,
         status=status,
         days_late=credit.dias_en_mora or 0,
+    )
+
+
+def to_opportunity(id_operation: int, opportunity: OpportunitySchema) -> Opportunity:
+    """Build the current conditions of an opportunity."""
+    return Opportunity(
+        id=id_operation,
+        currency=opportunity.currency,
+        remaining=int(opportunity.remaining),
+        irr=opportunity.irr,
+        due_date=opportunity.due_date.date(),
+        installments=max(1, opportunity.installments),  # NOTE: Cumplo says 0 when everything is paid at the end
     )
 
 

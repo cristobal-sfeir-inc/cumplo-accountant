@@ -28,3 +28,6 @@ PASSWORDS_ENCRYPTION_KEY = os.getenv("PASSWORDS_ENCRYPTION_KEY", "")
 
 # Pub/Sub
 SYNC_TOPIC = os.getenv("SYNC_TOPIC", "account.sync")
+
+# Investing. Nothing is ever sent without it, whatever each person allows
+INVESTING_ENABLED = os.getenv("INVESTING_ENABLED", "") == "true"

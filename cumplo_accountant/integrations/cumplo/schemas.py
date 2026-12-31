@@ -1,6 +1,7 @@
 """Cumplo's answers, only with the fields that are used."""
 
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Annotated, Any
 
 from pydantic import AliasPath, BaseModel, BeforeValidator, Field
@@ -53,6 +54,16 @@ class BalanceList(BaseModel):
     """Money available in every currency."""
 
     balances: list[BalanceSchema]
+
+
+class OpportunitySchema(BaseModel):
+    """Opportunity that is still open."""
+
+    currency: str = Field(validation_alias=AliasPath("data", "attributes", "moneda"))
+    remaining: float = Field(validation_alias=AliasPath("data", "attributes", "max_inversion"))
+    irr: Decimal = Field(validation_alias=AliasPath("data", "attributes", "tir"))
+    due_date: datetime = Field(validation_alias=AliasPath("data", "attributes", "fecha_vencimiento"))
+    installments: int = Field(validation_alias=AliasPath("data", "attributes", "cuotas"))
 
 
 class CreditSchema(BaseModel):

@@ -4,7 +4,8 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
 
-from cumplo_accountant.models import Connection, Credit, Loss, Movement, PortfolioState
+from cumplo_accountant.business.permission import find_objection, use
+from cumplo_accountant.models import Connection, Credit, Loss, Movement, Order, OrderStatus, Permission, PortfolioState
 
 
 class MemoryVault:
@@ -101,3 +102,32 @@ class MemoryLedger:
     def delete(self, id_user: str) -> None:
         for collection in (self.states, self.credits, self.movements, self.losses, self.reservations):
             collection.clear()
+
+
+class MemoryOrderBook:
+    def __init__(self) -> None:
+        self.permission = Permission()
+        self.orders: dict[int, Order] = {}
+
+    def get_permission(self, id_user: str) -> Permission:
+        return self.permission
+
+    def set_permission(self, id_user: str, permission: Permission) -> None:
+        self.permission = permission
+
+    def get(self, id_user: str, id_order: int) -> Order | None:
+        return self.orders.get(id_order)
+
+    def get_all(self, id_user: str) -> list[Order]:
+        return list(self.orders.values())
+
+    def claim(self, id_user: str, order: Order) -> str | None:
+        if objection := find_objection(self.permission, self.orders.values(), order):
+            return objection
+        self.orders[order.id], self.permission = order, use(self.permission)
+        return None
+
+    def settle(self, id_user: str, id_order: int, status: OrderStatus, at: datetime, reason: str | None = None) -> None:
+        order = self.orders[id_order]
+        if order.status.can_become(status):
+            self.orders[id_order] = order.model_copy(update={"status": status, "reason": reason, "updated_at": at})

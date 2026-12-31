@@ -2,12 +2,12 @@
 
 ## Overview
 FastAPI service that keeps each person's Cumplo portfolio: balance, money owed, credits and movements. It's the only one
-that knows their passwords. It runs in Santiago (`southamerica-west1`) because **Cumplo answers 403 to other countries**.
+that knows their passwords, and the only one that can invest. It runs in Santiago (`southamerica-west1`) because **Cumplo answers 403 to other countries**.
 
 ## Architecture
 - `ports/`: what the business logic needs. `AccountSource` reads accounts, `Vault` keeps the access to them, `Ledger`
   keeps the portfolios and `SyncQueue` requests readings.
-- `integrations/cumplo/`: nothing outside it knows Cumplo's format. It can only log in and read.
+- `integrations/cumplo/`: nothing outside it knows Cumplo's format. It can log in, read and invest.
 - `integrations/firestore/`: database `accounts`, which only this service can open.
 - `business/`: `sync.py` decides what to read and keep, `portfolio.py` and `profit.py` calculate, `connection.py` connects accounts.
 - Routes never call Cumplo, except `PUT /credentials`. They answer from the last reading, with `as_of` and `stale`.
@@ -17,7 +17,18 @@ that knows their passwords. It runs in Santiago (`southamerica-west1`) because *
 2. `POST /sync` reads the whole list, the totals and the movements, and the detail of the credits that may have changed.
 3. If four minutes weren't enough, it publishes another `account.sync` and continues there.
 
+## How an order is sent
+Investing is off unless `INVESTING_ENABLED` is `true` **and** the person allows it with `PUT /portfolio/orders/permission`.
+1. `POST /orders` receives `investment.requested` from investor, and reserves the account.
+2. It reads the opportunity, the credits and the balance again. Any problem means that nothing is sent (`blocked`).
+3. One transaction writes the order as `sending`. **Only who wrote it sends it, once**, without another login.
+4. Only answers seen in a real investment count (`answers.py`). Any other is `unknown`, which stops every other order.
+5. Each reading confirms the orders whose investment appeared. A person closes the rest with `/portfolio/orders/{id}/close`.
+   What is in the account always wins, even over what a person closed.
+
 ## Rules
+- **An order is never sent twice, whatever happens.** Don't add retries, and don't delete `investors`: it's the memory of
+  what was sent.
 - **Never log in twice for the same reason.** Reads are repeated when Cumplo fails, logins never are. Only a 401 from the
   login marks a password as wrong, and then nothing tries again until the person sends another one.
 - **Nothing that was read is ever deleted** by a reading. An incomplete answer is an error, not an empty portfolio.
